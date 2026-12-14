@@ -266,9 +266,9 @@ Gradle reports `BUILD FAILED` because a failing seed exits with an error. The tr
 written to `traces/seed-282-forget-vote.jsonl`; open it in the visualizer with "open a trace
 file". Leave out `-Pmutation` to replay a seed of the correct code.
 
-**Real-cluster benchmarks** (every load, failover and crash-check run in one go; about 11
-minutes; `caffeinate -i -m` keeps a Mac awake, and the harness refuses a run if the machine
-paused for more than 10 seconds):
+**Real-cluster benchmarks** (every load, failover and crash-check run, one after another;
+`caffeinate -i -m` keeps a Mac awake, so leave it out on other systems; the harness refuses a
+run if the machine paused for more than 10 seconds):
 
 ```bash
 caffeinate -i -m ./scripts/run-benchmarks.sh
@@ -303,8 +303,9 @@ same each time:
   and flushed to disk like a write. ReadIndex or leader leases (section 8 of the paper) would
   make reads cheaper.
 - **Benchmarks run on one laptop.** Every node and client shares one machine and one SSD over
-  localhost TCP, so the numbers show how the code behaves, not what a real network gives. The
-  disk flush is the bottleneck.
+  localhost TCP, and the laptop was short of memory (swapping) during the runs, so the numbers
+  show how the code behaves, not what separate servers on a real network would give. The disk
+  flush is the bottleneck.
 - **No TLS or authentication** between nodes or from clients.
 
 **Out of scope:** cluster membership changes, multi-Raft sharding, Byzantine faults, a
