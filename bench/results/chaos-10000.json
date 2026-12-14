@@ -3,32 +3,40 @@
   "seeds" : 10000,
   "mutation" : "none",
   "threads" : 8,
-  "wall_clock_seconds" : 66.4,
+  "wall_clock_seconds" : 58.4,
   "failures" : 0,
   "failures_by_kind" : { },
   "first_failures" : [ ],
-  "operations_invoked" : 3260128,
-  "operations_returned" : 3235389,
-  "crashes_injected" : 97934,
-  "partitions_injected" : 107329,
-  "client_retries" : 1176378,
-  "simulator_steps" : 120841321,
+  "operations_invoked" : 3268212,
+  "operations_returned" : 3243539,
+  "crashes_injected" : 97848,
+  "partitions_injected" : 106928,
+  "client_retries" : 1174029,
+  "simulator_steps" : 121074645,
   "simulated_seconds_per_seed" : 12,
+  "seeds_with_snapshots" : 7491,
+  "snapshots_taken" : 1263322,
+  "snapshots_installed" : 119235,
+  "longest_log_with_snapshots" : {
+    "seed" : 4809,
+    "entries" : 74,
+    "snapshot_every" : 50
+  },
   "largest_history" : {
-    "seed" : 3185,
-    "operations" : 3762,
-    "check_millis" : 8.33
+    "seed" : 2620,
+    "operations" : 3789,
+    "check_millis" : 4.99
   },
   "largest_single_key_history" : {
-    "seed" : 3185,
-    "operations" : 3761,
-    "check_millis" : 8.33
+    "seed" : 2620,
+    "operations" : 3787,
+    "check_millis" : 4.99
   },
   "slowest_check" : {
-    "seed" : 22,
-    "operations" : 1408,
-    "check_millis" : 97.86,
-    "search_steps" : 26757
+    "seed" : 426,
+    "operations" : 116,
+    "check_millis" : 37.33,
+    "search_steps" : 1090
   },
   "java" : "25.0.1",
   "cpus" : 8
