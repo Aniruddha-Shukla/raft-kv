@@ -1,0 +1,11 @@
+.git
+.gradle
+.github
+build
+run
+traces
+data
+bench
+docs
+*.log
+.env

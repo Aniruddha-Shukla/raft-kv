@@ -16,3 +16,4 @@ traces/
 bench/scratch/
 data/
 *.log
+run/

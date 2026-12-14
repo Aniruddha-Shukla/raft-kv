@@ -508,3 +508,206 @@ requests it executed, so a retry that sits in the log after the snapshot is exec
    it keep, and why is discarding everything wrong there?
 3. How does FileStorage make "new snapshot plus remaining log" atomic, and what happens if the
    power fails halfway through the rewrite?
+
+
+## 2026-12-14: Phase 8, real network runtime and benchmarks
+
+**What changed**
+- `raftkv.net`: the same `KvServer`/`RaftNode` as real processes (ADR 0011).
+  - `Frames` (4-byte length + payload, 64 MiB limit) and `WireCodec` (type-tagged JSON; only
+    eleven known types accepted; `warmUp()` at start-up).
+  - `NodeRuntime`: one event-loop thread owns all Raft state and storage; reader threads queue
+    decoded frames; one `PeerLink` writer thread per peer with drop-and-reconnect (10 ms
+    doubling to a 50 ms cap), plus a watcher thread per connection that reconnects as soon as
+    the peer closes it. Group commit through `GroupCommitStorage`: the loop handles every
+    waiting input (up to 256), syncs once, and only then sends what the batch produced. The
+    node's clock starts when the loop starts. Log lines, with wall-clock timestamps, for role
+    and term changes, snapshots, lost connections and any loop turn over 100 ms.
+  - `NodeMain` (options or `RAFTKV_*` environment variables), `ClusterConfig`
+    (`0=host:port,...`), `KvClient` (blocking client: leader hints, timeouts, same sequence on
+    retry; counts redirects, timeouts and connection errors), `Cli` (put/get/append/delete/
+    status/demo), `StatusRequest`/`StatusReply` (not part of Raft).
+- `raftkv.bench`: `LocalCluster` (node JVMs on localhost, SIGKILL), `LoadBench` (HdrHistogram;
+  each configuration 3 times on a fresh cluster, the median-throughput run reported, all runs
+  kept), `FailoverBench` (stall and terms per kill), `ClusterCheck` (acceptance check 1 with
+  real processes), `ResultsTables` (README tables from `bench/results/*.json`),
+  `Results.SleepWatch` (refuses a run during which the machine slept) and an fsync probe.
+- Gradle: `application` plugin (`installDist`), tasks `bench`, `failover`, `clusterCheck`,
+  `resultsTables`; `scripts/run-benchmarks.sh` runs them all (11 min 15 s here).
+- `Dockerfile` (multi-stage, JRE runtime, non-root user), `.dockerignore`, `docker-compose.yml`
+  (3 nodes with their own volumes, ports on 127.0.0.1 only, and a demo client).
+- New dependency: `org.hdrhistogram:HdrHistogram:2.2.2`, for the load benchmark's latency
+  percentiles (planned for Phase 8 in CLAUDE.md): exact percentiles over every request
+  without storing every sample.
+- README: Quick start (Docker and Gradle) and a generated Results section. CLAUDE.md: layout
+  and commands. ADR 0011.
+
+**Bugs found and fixed on the way (the failover benchmark found most of them)**
+1. **Restarted nodes always started an election (runtime bug).** The node's clock started when
+   the `NodeRuntime` object was built, but the Raft code's first election deadline (150-300 ms
+   after time 0) was only checked once the event loop ran, after the JSON warm-up and the replay
+   of the log file. Every restarted node's first log line was `CANDIDATE` (at t = 719 ms and
+   t = 2,991 ms in two of them): it campaigned on its first tick, before any leader could reach
+   it, and its higher term forced the leader to step down. In the first diagnostic failover run
+   the term reached 57 after 15 kills. Fix: time 0 is when the event loop starts. After the fix,
+   every restarted node's first line is `FOLLOWER` at t = 1-3 ms, and 0 of 6 restarts caused an
+   election in a short check at either reconnect cap.
+2. **Peer reconnect pause up to 1 s (runtime, design).** A restarted follower must hear a
+   heartbeat within 150-300 ms, so the leader's reconnect pause must stay below that. Cap now
+   50 ms (`--reconnect-max-ms`). In the final runs, 11 of 25 restarts were followed by an
+   election with the old 1 s cap and 1 of 25 with 50 ms (Results below).
+3. **First sends took about 600 ms (runtime).** The "slow batch" log showed each node's first
+   batch of sends taking 563-663 ms: Jackson building its serializers on first use, on all three
+   nodes during the first election. `WireCodec.warmUp()` now runs at start-up, before the clock.
+4. **Catch-up check chased a moving target (harness bug).** `awaitCaughtUp` compared every node's
+   `lastApplied` with the leader's *current* commit index while a client kept writing. The
+   diagnostic showed a healthy cluster (all in term 57, leader 1) with node 0 at 12,077 applied
+   and the leader at 12,078 committed. Fix: read the target once, then wait for it.
+5. **A failed benchmark never exited (harness bug).** The writer thread was not a daemon, so
+   after `main` threw, the JVM kept retrying writes against a stopped cluster; the benchmark
+   script hung for over 10 minutes. Fix: daemon thread.
+6. **Rare latency spikes of 1-4 s (investigated; the evidence points to this laptop, not RaftKV).** One
+   diagnostic 30 s load run had a max of 4,143.1 ms and 41 client timeouts. Wall-clock
+   timestamps were added to the nodes' "slow batch" lines and to client lines for any request
+   over 500 ms. They showed all three node JVMs stalling *together* at the same instant (handling
+   749 ms, sending 588 ms, sync 248 ms in a single loop turn, on different nodes), followed by
+   elections in terms 2-6. Each node is its own JVM, so a garbage-collection pause or a slow code
+   path in one node cannot freeze the other two in the same second; a stall of the whole machine
+   can. At the time macOS had 6.5 GB of its 8 GB swap in use. Independently, the disk
+   occasionally took 100-313 ms for one sync. Snapshots were ruled out: in two runs each with
+   and without snapshots there was no spike at snapshot time. Changes that came out of this:
+   timestamps in the logs (kept, useful), `-Psnapshot-every` on the load benchmark, and every
+   load configuration now runs 3 times on a fresh cluster. The README reports the run with the
+   median throughput, and every run (with its latencies) is kept in the results file, so a run
+   hit by a machine stall is visible but does not decide the headline number.
+7. **Vote requests lost on links to restarted peers (runtime bug).** In the failover run with
+   the earlier fixes in place, 16 of 25 failovers needed two or more election terms; their median
+   stall was 442.44 ms against 233.11 ms for the 9 that took one. The node logs (with the new
+   timestamps) showed one cause. A follower's `PeerLink` to another follower is idle between
+   elections, so when that peer was killed and restarted, the link still held a socket to the
+   dead process. The first write into such a socket succeeds (the kernel takes the bytes, and the
+   peer's kernel answers with a reset), so a candidate's vote request could be lost; only the next
+   write failed with "Broken pipe". Example: node 2 was restarted at about 17:48:03.1.
+   At 17:48:04.886, in the next election, node 0's link to node 2 failed with "Broken pipe": it
+   had still been connected to node 2's previous process, so what node 0 had sent node 2 in that
+   election was lost. That failover took terms 18, 19 and 20 (the two candidates had also timed
+   out about 11 ms apart, a genuine split vote, so not every extra term is this bug). Fix: each
+   connection has a watcher thread that blocks reading the socket (the peer never sends on it), sees the end of the stream as soon as
+   the peer's process dies, and makes the link reconnect at once. Regression test:
+   `PeerLinkTest` (fails with "Accept timed out" when the watcher is switched off, passes with
+   it). Not a safety bug (Raft copes with lost messages; the simulator drops them all the time),
+   but it slowed failover.
+8. **A benchmark suite ran on a sleeping laptop (harness gap).** One suite run took about four
+   hours instead of twenty minutes: the Mac's lid was closed on battery, and `pmset -g log` shows
+   it alternating between sleep and maintenance wakes from about 18:00 to 21:43. Every run in
+   that window (5-node load, single-client load, the group-commit-off runs) came from a
+   throttled, half-asleep machine, so the whole suite was thrown away and rerun. To make this
+   impossible to miss again, `Results.SleepWatch` wakes every 100 ms and keeps the longest
+   wall-clock gap between wake-ups. A load or failover run with a gap over 10 s is refused
+   (the benchmark fails instead of writing a results file), and every results file records
+   `longest_benchmark_pause_ms`. The suite now runs under `caffeinate -i -m`, which stops idle
+   sleep (but not a closed lid).
+
+**Results** (final suite: `caffeinate -i -m ./scripts/run-benchmarks.sh`, 11 min 15 s; Apple
+M1, 8 cores, macOS 27.2.1, Java 25.0.1; every node and client on one machine over localhost;
+each load configuration 3 runs on a fresh cluster, the run with the median throughput
+reported, all runs in the files):
+
+| Configuration | Runs (ops/s) | Reported: ops/s | p50 | p99 | p99.9 | max (ms) | Errors |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 3 nodes, 16 clients | 495, 481, 470 | 481 | 33.25 | 58.14 | 76.74 | 79.49 | 0 |
+| 5 nodes, 16 clients | 355, 361, 374 | 361 | 44.42 | 74.18 | 97.66 | 107.84 | 0 |
+| 3 nodes, 1 client | 98, 98, 88 | 98 | 10.17 | 16.34 | 26.8 | 54.34 | 0 |
+| 3 nodes, 16 clients, group commit off | 95, 94, 93 | 94 | 158.21 | 283.39 | 305.41 | 311.3 | 0 |
+
+- Group commit: 481 against 94 ops/s on the same cluster and load (5.1 times), p50 33.25
+  against 158.21 ms. One `FileChannel.force` took a median of 3.85-3.88 ms on this disk during
+  these runs (`median_fsync_ms_on_this_disk`), about the same as `fcntl(F_FULLFSYNC)` (3.899
+  ms, measured separately) and far above a plain `fsync()` (0.031 ms).
+- One client: 98 ops/s at p50 10.17 ms, which is about two disk syncs in series per write
+  (leader, then a follower) plus the network and the event loop.
+- Spikes: the 5-node run 1 had a max of 998.91 ms; the benchmark process itself paused for
+  368 ms in that run, against 106-114 ms in the runs without a spike. That supports a
+  machine stall but does not account for the whole second.
+
+Failover (25 SIGKILLs of the leader per run, one client writing back to back):
+
+| Peer reconnect cap | Median stall | p95 | min | max | Failovers needing 2+ terms | Restarts followed by an election |
+|---:|---:|---:|---:|---:|---:|---:|
+| 50 ms | 224.9 ms | 300.7 | 173.0 | 312.0 | 0 of 25 | 1 of 25 |
+| 1000 ms | 242.5 ms | 303.7 | 174.7 | 471.1 | 1 of 25 | 11 of 25 |
+
+- Before bug 7 was fixed, the 50 ms run had a median stall of 420.0 ms (p95 701.0) with 16 of
+  25 failovers needing 2+ terms; after the fix, 224.9 ms (p95 300.7) and 0 of 25.
+- The reconnect cap: with 1 s, 11 of 25 restarted nodes were followed by an election. The node
+  logs show the mechanism: the leader's link to the restarted node is still backing off, the
+  node hears nothing for its 150-300 ms timeout, campaigns (node 2's third start campaigned in
+  terms 15, 16 and 17 before it heard from a leader), cannot win with a log that is behind,
+  but its higher term makes the leader step down. With 50 ms: 1 of 25.
+- The one election after a restart at 50 ms is unexplained: that run's node logs were deleted
+  by the next run (`LocalCluster` clears `run/failover/` at start). A diagnostic rerun with the
+  same code (25 kills, written to a scratch file, not reported above) had 0 of 25 restarts
+  followed by an election and one failover that took two terms (561.1 ms); its logs show
+  both followers becoming candidates in term 20, a genuine split vote, with no lost
+  connection.
+
+Crash check (`./gradlew clusterCheck`, `bench/results/cluster-check.json`): every step passed.
+One node killed at a time (each follower in turn, then the leader) with writes continuing;
+with two of three down, no write was acknowledged within 3 s; after restarting both, all nodes
+caught up (applied 3,600, snapshot 3,501); after killing all three at once and restarting,
+every one of the 1,700 acknowledged keys read back with its value.
+
+**How it was verified** (`./gradlew build`: BUILD SUCCESSFUL, 121 tests, 0 failures; spotless
+and the ArchUnit determinism rules pass)
+- New tests: `WireCodecTest` (5: every message type round-trips; unknown types and absurd
+  frame lengths are refused; cluster config parsing), `NodeRuntimeTest` (2: a 3-node TCP
+  cluster in one JVM survives losing and restarting its leader; with 2 of 3 down a write is
+  refused as Unavailable, and after restarts the cluster recovers), `PeerLinkTest` (1, bug 7).
+- Acceptance check 1 (one node killed, cluster keeps serving; restarted node catches up from
+  its own disk; majority loss means no acknowledgements; nothing acknowledged is lost after
+  killing everything): `./gradlew clusterCheck`, all six steps passed (above).
+- Acceptance check 2 (benchmarks with measured numbers): `bench/results/load-*.json`,
+  `failover.json`, `failover-reconnect-1000ms.json`, every number in the README generated by
+  `./gradlew resultsTables -Pwrite` from those files.
+- Acceptance check 3 (Docker Compose, one command): `docker compose build` (image 499 MB,
+  JRE base, non-root user), `docker compose up -d`: three nodes and the demo client running,
+  node 2 leader in term 1. `docker compose kill node2`: the client's next write was served by
+  node 0 with one retry and writes continued; `docker compose start node2`: it caught up
+  (all three at index 62). `put greeting hello` then `get greeting` returned `hello`. Killing
+  the leader node 0: status showed `node 0: down`, node 1 leader in term 4, the client kept
+  writing; after `start node0` all three were at index 114. `docker compose down -v` removed
+  everything. Found on the way: `docker compose run` starts the client's dependencies, so a
+  status check silently restarted the node just killed; the documented commands now use
+  `run --rm --no-deps`.
+
+**Open issues**
+- A restarted node whose log is behind cannot win an election, but by campaigning before it
+  hears from the leader it can still force one (11 of 25 restarts with a 1 s reconnect cap,
+  1 of 25 with 50 ms). The paper's section 6 rule (ignore RequestVote within the minimum
+  election timeout of hearing from a leader) or Pre-Vote would stop that; both change core
+  logic and would need the simulator and mutations first. Not done.
+- The leader writes its own log before replicating (one sync on each side in series); the
+  paper's section 10.2.1 parallel write is future work (ADR 0011).
+- No TLS or authentication; fixed membership; a client that never reads its replies could
+  block the event loop (ADR 0011).
+- Benchmarks run every node on one laptop that shares one SSD and was under memory pressure
+  (6.5-7.4 GB of 8 GB swap in use during these runs); a real deployment would put nodes on
+  separate machines and disks.
+
+**Interview questions**
+1. *Why does group commit not break the rule that a node must persist before it replies?*
+   Every input in a batch is applied in memory, then one sync covers all of them, and only
+   then are the replies and messages the batch produced sent. Nothing leaves the node before
+   the state it depends on is on disk; a crash before the sync loses inputs nobody was told
+   about, which looks like lost messages, and Raft handles lost messages.
+2. *Your failover benchmark said median 420 ms; after a fix it said 225 ms. What changed?*
+   Followers never write to each other between elections, so a follower's connection to a
+   restarted peer still pointed at the dead process. The first write into such a TCP
+   connection succeeds locally and is lost; it was a vote request. A watcher thread now reads
+   each outgoing connection and sees end-of-stream as soon as the peer dies, so the link
+   reconnects before it is needed. All 25 failovers then took one term.
+3. *Why must the peer reconnect pause be shorter than the election timeout?* A restarted
+   follower waits 150-300 ms for a heartbeat and then campaigns. If the leader is still
+   backing off its reconnect, the follower campaigns with a log that is behind; it cannot
+   win, but its higher term makes the leader step down. Measured: 11 of 25 restarts caused
+   an election with a 1 s cap, 1 of 25 with 50 ms.

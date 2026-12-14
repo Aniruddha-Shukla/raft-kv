@@ -1,0 +1,46 @@
+{
+  "benchmark" : "cluster-check",
+  "date" : "2026-12-14",
+  "machine" : {
+    "cpu" : "Apple M1",
+    "cpus" : 8,
+    "os" : "Mac OS X 27.2.1",
+    "arch" : "aarch64",
+    "java" : "25.0.1"
+  },
+  "nodes" : 3,
+  "snapshot_every_entries" : 100,
+  "acknowledged_writes" : 1700,
+  "passed" : true,
+  "steps" : [ {
+    "step" : "write 500 keys with 3 nodes up",
+    "passed" : true,
+    "seconds" : 5.8,
+    "detail" : "leader was node 0"
+  }, {
+    "step" : "kill each follower in turn; write 100 keys while it is down; restart it",
+    "passed" : true,
+    "seconds" : 10.82,
+    "detail" : "node 1 (follower) down: 100 writes ok; node 2 (follower) down: 100 writes ok; leader before: node 0, after: node 0; all 700 keys read back"
+  }, {
+    "step" : "kill the leader (node 0); write 500 more; read all",
+    "passed" : true,
+    "seconds" : 14.71,
+    "detail" : "new leader node 2; all 1200 keys read back"
+  }, {
+    "step" : "kill a second node (node 2); try one write",
+    "passed" : true,
+    "seconds" : 3.04,
+    "detail" : "no acknowledgement within 3 s, as expected with 1 of 3 nodes up"
+  }, {
+    "step" : "restart both; write 500 more; all nodes catch up",
+    "passed" : true,
+    "seconds" : 14.88,
+    "detail" : "node 0 LEADER applied 3600 snapshot 3501; node 1 FOLLOWER applied 3600 snapshot 3501; node 2 FOLLOWER applied 3600 snapshot 3501"
+  }, {
+    "step" : "kill all three at once; restart; read every acknowledged write",
+    "passed" : true,
+    "seconds" : 28.52,
+    "detail" : "1700 keys checked; node 0 FOLLOWER applied 5300 snapshot 5201; node 1 FOLLOWER applied 5300 snapshot 5201; node 2 LEADER applied 5300 snapshot 5201"
+  } ]
+}

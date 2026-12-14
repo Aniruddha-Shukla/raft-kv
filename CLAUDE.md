@@ -23,9 +23,13 @@ src/main/java/raftkv/
   check/             safety-invariant checks, the linearizability checker, one chaos run
   chaos/             ./gradlew simulate driver: runs many seeds in parallel (not deterministic)
   storage/           durable storage: in-memory (simulated) and file-based
-  net/               real TCP transport and the node process
-  bench/             load generator and benchmark reports
+  net/               real TCP transport, the node process (NodeMain) and the CLI client
+  bench/             local process clusters, load and failover benchmarks, README tables
 src/test/java/raftkv/  tests, mirroring the packages above
+bench/results/       benchmark and chaos results (JSON); README tables are built from these
+scripts/             run-benchmarks.sh: every Phase 8 measurement in one go
+Dockerfile, docker-compose.yml   a 3-node cluster plus a client: docker compose up --build
+run/                 scratch data and logs of local benchmark clusters (git-ignored)
 visualizer/          static HTML/JS page that replays a simulation trace (Phase 9)
 ```
 
@@ -45,6 +49,12 @@ Do not copy or adapt code from MIT 6.5840 (6.824) labs or any other Raft impleme
 ./gradlew spotlessApply         # format the code
 ./gradlew simulate -Pseeds=1000          # randomized chaos runs (from Phase 6)
 ./gradlew simulate -Pseed=12345 -Ptrace  # replay one seed and write its trace
+./gradlew clusterCheck          # real processes: kill one, kill two, restart, no data lost
+./gradlew bench -Pnodes=3 -Pclients=16 -Pseconds=30   # throughput and latency (Phase 8)
+./gradlew failover -Pkills=25   # leader failover time
+./scripts/run-benchmarks.sh     # all of the above into bench/results/ (about 11 minutes)
+./gradlew resultsTables -Pwrite # rebuild the README tables from bench/results/
+docker compose up --build       # 3 nodes + a demo client in Docker
 ```
 
 ## Rules for every session

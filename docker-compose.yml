@@ -1,0 +1,63 @@
+# A 3-node RaftKV cluster plus a client, in one command:
+#
+#   docker compose up --build
+#
+# The client appends a counter once a second and prints which node answered. In another terminal:
+#   docker compose kill node1          # SIGKILL one node (try the leader: see the client's output)
+#   docker compose start node1         # bring it back; it catches up from its own disk
+#   docker compose run --rm --no-deps client put greeting hello
+#   docker compose run --rm --no-deps client get greeting
+#   docker compose run --rm --no-deps client status
+#   docker compose down -v             # stop everything and delete the data volumes
+#
+# --no-deps matters: without it, "run" also starts any node you have just killed.
+# Each node keeps its data in its own volume, so a killed node restarts with its log and snapshot.
+# The nodes' ports are published on 127.0.0.1:7000-7002 for a client running on the host.
+
+x-node: &node
+  build: .
+  image: raftkv:local
+  restart: "no"
+
+x-cluster: &cluster "0=node0:7000,1=node1:7000,2=node2:7000"
+
+services:
+  node0:
+    <<: *node
+    hostname: node0
+    environment:
+      RAFTKV_ID: "0"
+      RAFTKV_CLUSTER: *cluster
+    volumes: [node0-data:/data]
+    ports: ["127.0.0.1:7000:7000"]
+
+  node1:
+    <<: *node
+    hostname: node1
+    environment:
+      RAFTKV_ID: "1"
+      RAFTKV_CLUSTER: *cluster
+    volumes: [node1-data:/data]
+    ports: ["127.0.0.1:7001:7000"]
+
+  node2:
+    <<: *node
+    hostname: node2
+    environment:
+      RAFTKV_ID: "2"
+      RAFTKV_CLUSTER: *cluster
+    volumes: [node2-data:/data]
+    ports: ["127.0.0.1:7002:7000"]
+
+  client:
+    <<: *node
+    depends_on: [node0, node1, node2]
+    environment:
+      RAFTKV_CLUSTER: *cluster
+    entrypoint: ["java", "-cp", "/app/lib/*", "raftkv.net.Cli"]
+    command: ["demo"]
+
+volumes:
+  node0-data:
+  node1-data:
+  node2-data:
