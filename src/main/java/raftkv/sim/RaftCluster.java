@@ -11,11 +11,12 @@ import raftkv.core.ProposeResult;
 import raftkv.core.RaftConfig;
 import raftkv.core.RaftNode;
 import raftkv.core.Role;
-import raftkv.storage.MemoryStorage;
+import raftkv.storage.SimStorage;
 
 /**
  * A simulated Raft cluster: a {@link Simulator} with servers 0..n-1, each a {@link RaftSimNode}
- * whose storage survives its crashes and whose state machine is a {@link CounterStateMachine}.
+ * whose {@link SimStorage} survives its crashes (losing unsynced writes) and whose state machine is
+ * a {@link CounterStateMachine}.
  *
  * <p>Used by the Raft tests and the chaos runner. It builds and inspects the cluster and keeps each
  * server's applied history; faults come from {@link FaultInjector} or from the test.
@@ -26,7 +27,7 @@ public final class RaftCluster {
 
   private final Simulator sim;
   private final List<Integer> serverIds = new ArrayList<>();
-  private final TreeMap<Integer, MemoryStorage> storages = new TreeMap<>();
+  private final TreeMap<Integer, SimStorage> storages = new TreeMap<>();
   private final TreeMap<Integer, List<LogEntry>> appliedSinceRestart = new TreeMap<>();
   private final List<ApplyListener> applyListeners = new ArrayList<>();
   private final EnumSet<Mutation> mutations;
@@ -43,7 +44,7 @@ public final class RaftCluster {
     this.mutations = mutations;
     for (int id = 0; id < size; id++) {
       serverIds.add(id);
-      storages.put(id, new MemoryStorage());
+      storages.put(id, new SimStorage());
     }
     for (int id : serverIds) {
       sim.addNode(id, this::newServer);
@@ -52,7 +53,9 @@ public final class RaftCluster {
 
   private Node newServer(int id) {
     RaftConfig config = RaftConfig.withDefaults(id, serverIds).withMutations(mutations);
-    appliedSinceRestart.put(id, new ArrayList<>()); // the state machine starts empty again
+    // A (re)start after a crash: unsynced writes are lost, and the state machine starts empty.
+    storages.get(id).crash();
+    appliedSinceRestart.put(id, new ArrayList<>());
     RaftNode raft =
         new RaftNode(config, storages.get(id), sim.random(), new CounterStateMachine(), sim.now());
     return new RaftSimNode(raft, this::recordApplied);
@@ -81,6 +84,11 @@ public final class RaftCluster {
   public RaftNode raft(int id) {
     Node node = sim.node(id);
     return node == null ? null : ((RaftSimNode) node).raft();
+  }
+
+  /** The storage of a server (it exists whether the server is up or down). */
+  public SimStorage storage(int id) {
+    return storages.get(id);
   }
 
   /** Entries a server has applied since it last (re)started, in order. */

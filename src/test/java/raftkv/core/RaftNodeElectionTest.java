@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import raftkv.storage.MemoryStorage;
+import raftkv.storage.SimStorage;
 
 /**
  * Unit tests of the election rules in {@link RaftNode}, calling its handlers directly (no
@@ -16,7 +16,7 @@ class RaftNodeElectionTest {
   /** Always picks the smallest timeout, so tests know exactly when elections start. */
   private static final RandomSource MIN = (min, max) -> min;
 
-  private final MemoryStorage storage = new MemoryStorage();
+  private final SimStorage storage = new SimStorage();
 
   /** These tests never commit anything, so the state machine is never called. */
   static final class NoOpMachine implements StateMachine {
@@ -85,6 +85,7 @@ class RaftNodeElectionTest {
   void rejectsVoteRequestFromAnOlderTerm() {
     // Fig. 2, RequestVote receiver rule 1.
     storage.saveTermAndVote(5, null);
+    storage.sync();
     RaftNode n = node(0);
     assertThat(n.onMessage(1, new RequestVote(4, 1, 0, 0), 10).messages())
         .containsExactly(new Send(1, new RequestVoteReply(5, false)));

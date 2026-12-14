@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import raftkv.sim.CounterStateMachine;
-import raftkv.storage.MemoryStorage;
+import raftkv.storage.SimStorage;
 
 /**
  * Unit tests of the AppendEntries rules in {@link RaftNode} (Figure 2, receiver rules 1 to 5, and
@@ -15,7 +15,7 @@ class RaftNodeReplicationTest {
   private static final List<Integer> CLUSTER = List.of(0, 1, 2);
   private static final RandomSource MIN = (min, max) -> min;
 
-  private final MemoryStorage storage = new MemoryStorage();
+  private final SimStorage storage = new SimStorage();
 
   private RaftNode follower() {
     return new RaftNode(

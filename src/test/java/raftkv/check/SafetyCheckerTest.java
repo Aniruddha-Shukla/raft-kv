@@ -11,7 +11,7 @@ import raftkv.core.RandomSource;
 import raftkv.core.RequestVoteReply;
 import raftkv.core.Role;
 import raftkv.sim.CounterStateMachine;
-import raftkv.storage.MemoryStorage;
+import raftkv.storage.SimStorage;
 
 /** Proves the safety checks fire on states that break them, so a passing run means something. */
 class SafetyCheckerTest {
@@ -23,7 +23,7 @@ class SafetyCheckerTest {
     RaftNode raft =
         new RaftNode(
             RaftConfig.withDefaults(id, CLUSTER),
-            new MemoryStorage(),
+            new SimStorage(),
             MIN,
             new CounterStateMachine(),
             0);
