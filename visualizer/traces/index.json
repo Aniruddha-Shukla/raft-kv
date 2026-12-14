@@ -1,0 +1,13 @@
+[ {
+  "file" : "election.jsonl",
+  "title" : "Leader election (3 servers)",
+  "description" : "Three servers start as followers; the first whose election timeout runs out becomes a candidate and asks for votes. Server 2 is leader in term 1 (the first election succeeded). At the end the leader has committed up to index 12 and every server up to at least 12. Checker: every invariant held and the history of 12 operations is linearizable."
+}, {
+  "file" : "partition-5-nodes.jsonl",
+  "title" : "Partition and leader change (5 servers)",
+  "description" : "Server 1 leads term 1. At 1500 ms it and server 2 are cut off from the other three servers and the clients. The majority side elects server 0 in term 3 and keeps serving (commit index 73 when the partition heals); the old leader's commit index goes from 24 to 24 while it is cut off. At 3500 ms the partition heals and server 1 learns the higher term and steps down (it is FOLLOWER at the end). Checker: every invariant held and the history of 74 operations is linearizable."
+}, {
+  "file" : "mutation-forget-vote.jsonl",
+  "title" : "Mutation caught: a server forgets its vote",
+  "description" : "Chaos seed 282 run with the forget-vote mutation: a server does not save its vote before answering, so after a crash it can vote twice in the same term. Scenario: 3 servers, 5 clients, keys [k0, k1, k0, k2], retry after 1000 ms, delay 1-50 ms, drop 0.0, duplicate 0.0, reorder 0.05, crash p 0.5, partition p 0.3, downtime up to 1000 ms, snapshot every 50 entries. In term 1, server 2 became leader at t=219 ms and server 0 became leader at t=1375 ms (drag the slider to each time to see it). The checker stops the run: Election Safety violated: servers 2 and 0 were both leader in term 1 (t=1375)."
+} ]

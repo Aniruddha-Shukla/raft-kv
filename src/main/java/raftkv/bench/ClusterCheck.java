@@ -23,8 +23,9 @@ import tools.jackson.databind.node.ObjectNode;
  * </ol>
  *
  * Nodes snapshot every 100 entries, so restarts load a snapshot plus a log suffix. Exits 1 if any
- * step fails. Run with {@code ./gradlew clusterCheck}; results in {@code
- * bench/results/cluster-check.json}.
+ * step fails. Run with {@code ./gradlew clusterCheck}; results in {@code run/cluster-check.json}
+ * (git-ignored scratch), or in the file given with {@code -Pout}: {@code scripts/run-benchmarks.sh}
+ * writes the committed {@code bench/results/cluster-check.json}.
  */
 public final class ClusterCheck {
   private static final int KEYS_PER_STEP = 500;
@@ -41,7 +42,7 @@ public final class ClusterCheck {
   public static void main(String[] args) throws Exception {
     TreeMap<String, String> options = Options.parse(args);
     int port = Integer.parseInt(options.getOrDefault("port", "17300"));
-    String out = options.getOrDefault("out", "bench/results/cluster-check.json");
+    String out = options.getOrDefault("out", Results.SCRATCH_DIR + "cluster-check.json");
     boolean passed;
     ObjectNode result = Results.newResult("cluster-check");
     try (LocalCluster cluster = new LocalCluster("cluster-check", 3, port, 100)) {

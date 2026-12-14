@@ -1,0 +1,40 @@
+# Publishes visualizer/ (a static page and its recorded traces) to GitHub Pages: the live demo.
+#
+# Two settings must be switched on once, by the repository owner:
+#   1. The repository must be public (GitHub Pages on a free plan only serves public repositories).
+#   2. Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+# Until the repository is public this job is skipped instead of failing on every push. After both
+# are on, run it once from the Actions tab ("pages" -> "Run workflow") or push a change to
+# visualizer/.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["visualizer/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: visualizer
+      - id: deployment
+        uses: actions/deploy-pages@v5

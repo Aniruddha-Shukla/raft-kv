@@ -59,7 +59,7 @@ public final class LoadBench {
         Integer.parseInt(
             options.getOrDefault(
                 "max-batch", String.valueOf(NodeRuntime.Settings.DEFAULTS.maxBatch())));
-    String out = options.getOrDefault("out", "bench/results/load-" + nodes + "-nodes.json");
+    String out = options.getOrDefault("out", Results.SCRATCH_DIR + "load-" + nodes + "-nodes.json");
 
     int repeat = Integer.parseInt(options.getOrDefault("repeat", "3"));
 

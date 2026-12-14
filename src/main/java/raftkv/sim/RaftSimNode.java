@@ -5,6 +5,7 @@ import java.util.List;
 import raftkv.core.Applied;
 import raftkv.core.Output;
 import raftkv.core.ProposeResult;
+import raftkv.core.RaftLog;
 import raftkv.core.RaftMessage;
 import raftkv.core.RaftNode;
 import raftkv.core.Role;
@@ -20,7 +21,11 @@ import raftkv.core.Send;
  */
 public final class RaftSimNode implements Node, RaftHost {
 
-  /** What the trace and the visualizer show about a server. */
+  /**
+   * What the trace and the visualizer show about a server. {@code log} holds the terms of the
+   * entries after the snapshot as runs, {@code [[term, count], ...]}: short, and enough to draw the
+   * log coloured by term.
+   */
   public record State(
       Role role,
       long term,
@@ -29,7 +34,8 @@ public final class RaftSimNode implements Node, RaftHost {
       long lastIndex,
       long commitIndex,
       long lastApplied,
-      long snapshotIndex) {}
+      long snapshotIndex,
+      List<List<Long>> log) {}
 
   private final RaftNode raft;
   private final ApplyListener applyListener;
@@ -92,6 +98,27 @@ public final class RaftSimNode implements Node, RaftHost {
         raft.log().lastIndex(),
         raft.commitIndex(),
         raft.lastApplied(),
-        raft.log().snapshotIndex());
+        raft.log().snapshotIndex(),
+        termRuns(raft.log()));
+  }
+
+  /** The terms of the entries after the snapshot, as runs: {@code [[term, count], ...]}. */
+  private static List<List<Long>> termRuns(RaftLog log) {
+    List<List<Long>> runs = new ArrayList<>();
+    long runTerm = 0;
+    long count = 0;
+    for (long index = log.snapshotIndex() + 1; index <= log.lastIndex(); index++) {
+      long term = log.termAt(index);
+      if (count > 0 && term != runTerm) {
+        runs.add(List.of(runTerm, count));
+        count = 0;
+      }
+      runTerm = term;
+      count++;
+    }
+    if (count > 0) {
+      runs.add(List.of(runTerm, count));
+    }
+    return runs;
   }
 }

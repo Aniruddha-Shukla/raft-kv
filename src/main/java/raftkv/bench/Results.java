@@ -17,10 +17,17 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Helpers shared by the benchmarks: the JSON mapper, a description of the machine (so every number
- * says where it was measured), and writing a results file to {@code bench/results/}.
+ * says where it was measured), and writing a results file.
  */
 final class Results {
   static final ObjectMapper JSON = JsonMapper.builder().build();
+
+  /**
+   * Where a benchmark writes when no {@code -Pout} is given: the git-ignored {@code run/} folder,
+   * so a trial run never overwrites the committed {@code bench/results/} files that the README
+   * tables are built from. {@code scripts/run-benchmarks.sh} names those files explicitly.
+   */
+  static final String SCRATCH_DIR = "run/";
 
   private Results() {}
 
