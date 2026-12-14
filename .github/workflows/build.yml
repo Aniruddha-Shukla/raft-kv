@@ -1,0 +1,25 @@
+# Runs the full build (compile, format check, all tests, determinism rules) on every push
+# and pull request. The chaos runs with 10,000 seeds are run locally and recorded in
+# docs/BUILD_LOG.md; CI runs the per-phase seed counts that the tests themselves use.
+name: build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build and test
+        run: ./gradlew build --no-daemon
