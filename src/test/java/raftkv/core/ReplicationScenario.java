@@ -27,27 +27,50 @@ final class ReplicationScenario {
 
   final RaftCluster cluster;
   final SafetyChecker checker;
+  final FaultInjector faults;
   private final long maxProposalGapMillis;
 
+  /** Which kind of faults a run gets. */
+  enum Profile {
+    /** Each seed draws its own mix of command rate, crashes and partitions. */
+    SWARM,
+    /** Phase 4: servers crash and restart very often, after short downtimes. */
+    CRASH_HEAVY
+  }
+
   ReplicationScenario(long seed, EnumSet<Mutation> mutations, Trace trace) {
+    this(seed, mutations, trace, Profile.SWARM);
+  }
+
+  ReplicationScenario(long seed, EnumSet<Mutation> mutations, Trace trace, Profile profile) {
     int size = seed % 2 == 0 ? 5 : 3;
     cluster = new RaftCluster(seed, size, LOSSY, trace, mutations);
     checker = new SafetyChecker().attachTo(cluster);
     SimRandom random = cluster.sim().random();
     maxProposalGapMillis = random.pick(List.of(30L, 100L, 400L, 1_500L));
-    FaultInjector.Settings faults =
-        new FaultInjector.Settings(
-            50,
-            random.pick(List.of(200L, 500L, 1_000L)),
-            random.pick(List.of(0.1, 0.3, 0.5)),
-            random.pick(List.of(0.1, 0.3, 0.5)),
-            10,
-            random.pick(List.of(300L, 1_000L, 3_000L)),
-            50,
-            random.pick(List.of(500L, 2_000L)),
-            size);
-    new FaultInjector(cluster.sim(), cluster.serverIds(), faults).start(FAULTS_END_MILLIS);
+    FaultInjector.Settings settings =
+        profile == Profile.CRASH_HEAVY ? crashHeavy(size) : swarmFaults(random, size);
+    faults = new FaultInjector(cluster.sim(), cluster.serverIds(), settings);
+    faults.start(FAULTS_END_MILLIS);
     scheduleNextProposal();
+  }
+
+  /** A crash decision every 20 to 200 ms with 60% probability; down for 10 to 300 ms. */
+  private static FaultInjector.Settings crashHeavy(int size) {
+    return new FaultInjector.Settings(20, 200, 0.6, 0.1, 10, 300, 50, 500, size);
+  }
+
+  private static FaultInjector.Settings swarmFaults(SimRandom random, int size) {
+    return new FaultInjector.Settings(
+        50,
+        random.pick(List.of(200L, 500L, 1_000L)),
+        random.pick(List.of(0.1, 0.3, 0.5)),
+        random.pick(List.of(0.1, 0.3, 0.5)),
+        10,
+        random.pick(List.of(300L, 1_000L, 3_000L)),
+        50,
+        random.pick(List.of(500L, 2_000L)),
+        size);
   }
 
   private void scheduleNextProposal() {
