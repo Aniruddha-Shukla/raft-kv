@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RaftKV trace replay</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>RaftKV trace replay</h1>
+    <p class="intro">
+      Each trace is one run of the deterministic simulator: the same seed always gives the same
+      run, byte for byte. Drag the slider or press play to watch servers elect leaders, replicate
+      their logs, crash, restart and get cut off by network partitions.
+      <a href="https://github.com/Aniruddha-Shukla/raft-kv">Source and results on GitHub</a>.
+    </p>
+    <div class="loader">
+      <label>Trace
+        <select id="trace-select"></select>
+      </label>
+      <label class="file">or open a trace file
+        <input id="trace-file" type="file" accept=".jsonl,.json,.txt">
+      </label>
+    </div>
+    <p id="trace-description" class="description"></p>
+  </header>
+
+  <main>
+    <section class="stage">
+      <svg id="cluster" viewBox="0 0 560 470" role="img" aria-label="Servers and messages"></svg>
+      <div id="legend" class="legend"></div>
+    </section>
+    <section class="side">
+      <h2>Logs</h2>
+      <p class="hint">One box per entry, coloured by term. Solid = committed; outlined = not yet
+        committed; hatched = compacted into a snapshot.</p>
+      <div id="logs"></div>
+      <h2>Clients</h2>
+      <div id="clients"></div>
+      <h2>Events</h2>
+      <ol id="events"></ol>
+    </section>
+  </main>
+
+  <footer class="timeline">
+    <div class="controls">
+      <button id="play" type="button">Play</button>
+      <button id="prev" type="button" title="Previous event">&#9664;</button>
+      <button id="next" type="button" title="Next event">&#9654;</button>
+      <label>Speed
+        <select id="speed">
+          <option value="0.05">1/20 real time</option>
+          <option value="0.2" selected>1/5 real time</option>
+          <option value="1">real time</option>
+          <option value="5">5x</option>
+        </select>
+      </label>
+      <span id="clock" class="clock"></span>
+    </div>
+    <canvas id="markers" height="14"></canvas>
+    <input id="slider" type="range" min="0" max="0" value="0" step="1" aria-label="Time">
+    <p class="marker-key">Marks above the slider:
+      <span style="color: var(--leader)">&#9646; new leader</span>
+      <span style="color: #e08a00">&#9646; partition</span>
+      <span style="color: #2a9d8f">&#9646; healed</span>
+      <span style="color: var(--cut)">&#9646; crash or checker failure</span>
+      <span style="color: var(--ok)">&#9646; restart</span></p>
+    <p id="verdict" class="verdict"></p>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>
