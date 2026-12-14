@@ -1,0 +1,97 @@
+{
+  "first_seed" : 1,
+  "seeds" : 1000,
+  "mutation" : "forget-vote",
+  "threads" : 8,
+  "wall_clock_seconds" : 8.2,
+  "failures" : 12,
+  "failures_by_kind" : {
+    "INVARIANT" : 12
+  },
+  "first_failures" : [ {
+    "seed" : 124,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 2 and 0 were both leader in term 9 (t=6194)",
+    "replay" : "./gradlew simulate -Pseed=124 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 166,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 2 and 0 were both leader in term 19 (t=5776)",
+    "replay" : "./gradlew simulate -Pseed=166 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 226,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 1 and 0 were both leader in term 9 (t=4563)",
+    "replay" : "./gradlew simulate -Pseed=226 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 282,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 2 and 0 were both leader in term 1 (t=1375)",
+    "replay" : "./gradlew simulate -Pseed=282 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 323,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 1 and 0 were both leader in term 1 (t=2315)",
+    "replay" : "./gradlew simulate -Pseed=323 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 334,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 0 and 1 were both leader in term 12 (t=5406)",
+    "replay" : "./gradlew simulate -Pseed=334 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 359,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 2 and 0 were both leader in term 15 (t=8243)",
+    "replay" : "./gradlew simulate -Pseed=359 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 370,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 1 and 0 were both leader in term 7 (t=8246)",
+    "replay" : "./gradlew simulate -Pseed=370 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 422,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 0 and 1 were both leader in term 7 (t=5289)",
+    "replay" : "./gradlew simulate -Pseed=422 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 427,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 2 and 0 were both leader in term 14 (t=5629)",
+    "replay" : "./gradlew simulate -Pseed=427 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 725,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 0 and 1 were both leader in term 3 (t=5194)",
+    "replay" : "./gradlew simulate -Pseed=725 -Ptrace -Pmutation=forget-vote"
+  }, {
+    "seed" : 924,
+    "kind" : "INVARIANT",
+    "message" : "Election Safety violated: servers 0 and 2 were both leader in term 3 (t=2476)",
+    "replay" : "./gradlew simulate -Pseed=924 -Ptrace -Pmutation=forget-vote"
+  } ],
+  "operations_invoked" : 318603,
+  "operations_returned" : 316145,
+  "crashes_injected" : 9293,
+  "partitions_injected" : 10810,
+  "client_retries" : 117631,
+  "simulator_steps" : 10037176,
+  "simulated_seconds_per_seed" : 12,
+  "largest_history" : {
+    "seed" : 905,
+    "operations" : 2808,
+    "check_millis" : 5.34
+  },
+  "largest_single_key_history" : {
+    "seed" : 905,
+    "operations" : 2808,
+    "check_millis" : 5.34
+  },
+  "slowest_check" : {
+    "seed" : 22,
+    "operations" : 1408,
+    "check_millis" : 44.59,
+    "search_steps" : 26757
+  },
+  "java" : "25.0.1",
+  "cpus" : 8
+}
