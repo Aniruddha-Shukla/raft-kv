@@ -45,3 +45,19 @@ spotless {
         googleJavaFormat("2.0.0")
     }
 }
+
+// Chaos runs (Phase 6): ./gradlew simulate -Pseeds=N, or -Pseed=S -Ptrace to replay one seed.
+// Optional: -Pfirst=K, -Pthreads=T, -Pmutation=NAME, -Pout=FILE. See raftkv.chaos.ChaosMain.
+tasks.register<JavaExec>("simulate") {
+    group = "verification"
+    description = "Runs randomized chaos seeds and checks invariants and linearizability."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "raftkv.chaos.ChaosMain"
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    maxHeapSize = "4g"
+    val names = listOf("seeds", "seed", "first", "threads", "trace", "mutation", "out")
+    args(names.filter { project.hasProperty(it) }.map {
+        val value = project.property(it).toString()
+        if (value.isEmpty()) "--$it" else "--$it=$value"
+    })
+}

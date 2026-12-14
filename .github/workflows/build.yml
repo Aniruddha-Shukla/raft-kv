@@ -1,6 +1,6 @@
 # Runs the full build (compile, format check, all tests, determinism rules) on every push
 # and pull request. The chaos runs with 10,000 seeds are run locally and recorded in
-# docs/BUILD_LOG.md; CI runs the per-phase seed counts that the tests themselves use.
+# docs/BUILD_LOG.md; CI runs the per-phase seed counts that the tests use, plus 500 chaos seeds.
 name: build
 
 on:
@@ -23,3 +23,5 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Build and test
         run: ./gradlew build --no-daemon
+      - name: Chaos seeds (invariants and linearizability)
+        run: ./gradlew simulate -Pseeds=500 --no-daemon
