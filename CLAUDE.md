@@ -21,7 +21,8 @@ src/main/java/raftkv/
   kv/                the key-value state machine and client sessions
   sim/               deterministic simulator: clock, network, faults, traces
   check/             safety-invariant checks, the linearizability checker, one chaos run
-  chaos/             ./gradlew simulate driver: runs many seeds in parallel (not deterministic)
+  chaos/             ./gradlew simulate driver: runs many seeds in parallel (not deterministic);
+                     DemoTraces records the visualizer's example traces
   storage/           durable storage: in-memory (simulated) and file-based
   net/               real TCP transport, the node process (NodeMain) and the CLI client
   bench/             local process clusters, load and failover benchmarks, README tables
@@ -30,7 +31,8 @@ bench/results/       benchmark and chaos results (JSON); README tables are built
 scripts/             run-benchmarks.sh: every Phase 8 measurement in one go
 Dockerfile, docker-compose.yml   a 3-node cluster plus a client: docker compose up --build
 run/                 scratch data and logs of local benchmark clusters (git-ignored)
-visualizer/          static HTML/JS page that replays a simulation trace (Phase 9)
+visualizer/          static HTML/JS page that replays simulation traces; traces/ holds the
+                     recorded examples (published to GitHub Pages by .github/workflows/pages.yml)
 ```
 
 ## The spec
@@ -54,6 +56,8 @@ Do not copy or adapt code from MIT 6.5840 (6.824) labs or any other Raft impleme
 ./gradlew failover -Pkills=25   # leader failover time
 ./scripts/run-benchmarks.sh     # all of the above into bench/results/ (about 11 minutes)
 ./gradlew resultsTables -Pwrite # rebuild the README tables from bench/results/
+./gradlew demoTraces            # re-record visualizer/traces/ (deterministic: same files each time)
+python3 -m http.server 8000 --directory visualizer   # open the visualizer at localhost:8000
 docker compose up --build       # 3 nodes + a demo client in Docker
 ```
 
