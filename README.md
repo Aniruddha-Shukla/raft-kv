@@ -79,7 +79,8 @@ docker compose run --rm --no-deps client status
 
 `build` compiles, checks formatting and runs every test. `simulate` runs 1,000 random crash and
 partition scenarios and checks every history; `clusterCheck` starts three real node processes,
-kills them with SIGKILL and checks that no acknowledged write is lost.
+kills them with SIGKILL and checks that no acknowledged write is lost (its report goes to
+`run/cluster-check.json`).
 
 ## Architecture
 
@@ -259,6 +260,11 @@ one seed and write its full trace (JSON lines) to `traces/`:
 ```bash
 ./gradlew simulate -Pseed=282 -Pmutation=forget-vote -Ptrace
 ```
+
+This seed fails on purpose: it prints `FAIL (INVARIANT): Election Safety violated: ...`, and
+Gradle reports `BUILD FAILED` because a failing seed exits with an error. The trace is still
+written to `traces/seed-282-forget-vote.jsonl`; open it in the visualizer with "open a trace
+file". Leave out `-Pmutation` to replay a seed of the correct code.
 
 **Real-cluster benchmarks** (every load, failover and crash-check run in one go; about 11
 minutes; `caffeinate -i -m` keeps a Mac awake, and the harness refuses a run if the machine

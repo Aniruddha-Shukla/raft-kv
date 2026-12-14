@@ -88,9 +88,9 @@ this way; that would need heartbeats in both directions or TCP keepalive.
    calls `commit()` before sending. Nothing leaves the node before the state it depends on is on
    disk, so the Figure 2 rule holds. A crash before `commit()` loses the batch's inputs, but no
    one was told anything about them, which is the same as those messages being lost.
-3. **Leader writes its log in parallel with replication** (Raft paper section 10.2.1): would cut
-   one disk flush from each write's critical path, but changes core logic (the leader's own match
-   index must wait for its disk), so it is left as future work.
+3. **Leader writes its log in parallel with replication** (Ongaro's PhD thesis, section
+   10.2.1): would cut one disk flush from each write's critical path, but changes core logic
+   (the leader's own match index must wait for its disk), so it is left as future work.
 
 ## Decision
 
