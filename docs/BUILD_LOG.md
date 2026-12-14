@@ -234,3 +234,66 @@ a single command. It now retries every 500 ms like a real client;
    instead of `min(leaderCommit, its last index)`?
 3. Your Log Matching check does not compare whole logs. Why is checking (command, previous
    term) per (index, term) enough?
+
+---
+
+## 2026-12-14: Phase 4, persistence and crash recovery
+
+**What changed**
+- `raftkv.storage`: `Storage` gains `sync()`; writes are not durable until it returns.
+  `MemoryStorage` became `SimStorage`: pending writes, `sync()` makes them durable,
+  `crash()` loses them, `crashDuringNextSync()` simulates power loss while persisting.
+  `FileStorage`: append-only file of `[length][CRC32][payload]` records with fsync on
+  `sync()`; recovery cuts a torn last record and refuses to start on mid-file corruption
+  (`StorageCorruptedException`).
+- `raftkv.core.RaftNode`: every input ends in `finish()`, which calls `storage.sync()`
+  before returning the output, so nothing is sent before it is durable. New mutation
+  `SKIP_PERSISTING_VOTED_FOR`.
+- `raftkv.sim`: `RaftCluster` uses `SimStorage` and calls `crash()` on it when a server is
+  rebuilt after a crash; `FaultInjector` counts crashes and partitions.
+- ADR 0006 (storage format and fsync policy).
+
+**Why votedFor must be durable.** A vote is a promise: "in term T, I back only candidate
+C". If server V votes for A, crashes and comes back with the vote forgotten, it can vote for
+B in the same term. A and B can then both reach a majority (A with V's first vote, B with
+V's second), and two leaders in one term can overwrite each other's committed entries.
+
+**How it was verified** (`./gradlew build`: BUILD SUCCESSFUL, 64 tests, 0 failures)
+- Check 1: `CrashRecoveryTest.invariantsHoldWithFrequentCrashesAndRestartsAcross1000Seeds`:
+  1,000 seeds, crash-heavy profile (a decision every 20 to 200 ms, 60% of them a crash,
+  downtime 10 to 300 ms; 10% partitions), 5% drop, 2% duplicate, 2% reorder. 43,158
+  crashes injected in total; all five invariants held at every step; every seed converged
+  afterwards with no unsynced writes left in any storage.
+- Check 2 (mutation): `forgettingVotedForProducesTwoLeadersInOneTerm`: with
+  `SKIP_PERSISTING_VOTED_FOR`, **54 of 1,000 seeds** failed Election Safety. First: seed 5,
+  `Election Safety violated: servers 0 and 2 were both leader in term 1 (t=717)`. Its trace:
+  - t=180 node 2 crashes; t=251 node 0 becomes candidate in term 1;
+  - t=263 node 1 grants node 0 its vote (term 1); t=266 node 0 becomes LEADER of term 1;
+  - t=288 node 1 crashes; t=519 node 1 restarts with `term 1, votedFor None` (the vote was
+    never written);
+  - t=695 node 2 (restarted at 443) becomes candidate in term 1; node 0 refuses it, but at
+    t=712 node 1 grants it a second vote in term 1;
+  - t=717 node 2 becomes LEADER of term 1: two leaders in one term.
+  The replay with tracing on fails identically.
+- Check 3: `FileStorageTest` (7 tests): exact read-back after restart (including a
+  truncation record and non-ASCII commands); `null` vote; unsynced writes absent after
+  reopen; a truncated last record is cut (earlier records intact, new appends work after
+  the cut); half a header is cut; a flipped byte in the last record is detected and cut; a
+  flipped byte in the first record refuses to start with "checksum mismatch in the record at
+  byte 0".
+- Persist-before-reply tests in `CrashRecoveryTest`: a crash during the sync of a vote
+  sends no reply and leaves no vote (so voting again is safe); a crash right after the
+  vote is synced keeps the promise; the same two cases for acknowledged entries; every input
+  leaves no unsynced writes.
+
+**Open issues**
+- `FileStorage` is tested directly here; real nodes use it from Phase 8.
+- Known limit of the format (ADR 0006): a corrupt length field in a middle record looks like
+  a torn tail.
+
+**Interview questions**
+1. Why must `votedFor` be persisted, and what exactly goes wrong without it? (Seed 5.)
+2. Why is fsync done once per handled message and not after every write? What would
+   "fsync every 10 ms in the background" break?
+3. How does recovery tell a torn last write from real corruption, and why treat them
+   differently?

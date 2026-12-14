@@ -47,6 +47,8 @@ public final class FaultInjector {
   private final Settings settings;
   private long stopAt;
   private int partitionGeneration = 0;
+  private int crashes = 0;
+  private int partitions = 0;
 
   /**
    * @param crashable the nodes that may be crashed (servers); every node may be partitioned
@@ -94,6 +96,7 @@ public final class FaultInjector {
     }
     int victim = sim.random().pick(up);
     sim.crash(victim);
+    crashes++;
     long downtime =
         sim.random().between(settings.minDowntimeMillis(), settings.maxDowntimeMillis() + 1);
     sim.schedule(downtime, "restart " + victim, () -> sim.restart(victim));
@@ -111,6 +114,7 @@ public final class FaultInjector {
       }
     }
     sim.network().partition(List.of(sideA, sideB));
+    partitions++;
     sim.note("partition " + sideA + " | " + sideB);
     partitionGeneration++;
     int generation = partitionGeneration;
@@ -124,6 +128,16 @@ public final class FaultInjector {
             sim.network().heal();
           }
         });
+  }
+
+  /** How many crashes were injected so far. */
+  public int crashes() {
+    return crashes;
+  }
+
+  /** How many partitions were injected so far. */
+  public int partitions() {
+    return partitions;
   }
 
   private void healEverything() {

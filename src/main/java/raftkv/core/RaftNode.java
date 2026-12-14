@@ -88,7 +88,7 @@ public final class RaftNode {
       // hearing from a leader or granting a vote, start a (new) election.
       startElection(now, out);
     }
-    return out.toOutput();
+    return finish(out);
   }
 
   /** Handles one message from server {@code from}. */
@@ -105,7 +105,7 @@ public final class RaftNode {
       case AppendEntries request -> handleAppendEntries(from, request, now, out);
       case AppendEntriesReply reply -> handleAppendEntriesReply(from, reply, out);
     }
-    return out.toOutput();
+    return finish(out);
   }
 
   /**
@@ -115,14 +115,24 @@ public final class RaftNode {
   public ProposeResult propose(String command, long now) {
     Outbox out = new Outbox();
     if (role != Role.LEADER) {
-      return ProposeResult.notLeader(leaderId, out.toOutput());
+      return ProposeResult.notLeader(leaderId, finish(out));
     }
     LogEntry entry = new LogEntry(currentTerm, log.lastIndex() + 1, command);
     log.append(entry);
     storage.appendLog(List.of(entry));
     advanceCommitIndex(out); // a one-server cluster commits at once
     sendAppendEntriesToAll(now, out);
-    return new ProposeResult(true, entry.index(), entry.term(), leaderId, out.toOutput());
+    return new ProposeResult(true, entry.index(), entry.term(), leaderId, finish(out));
+  }
+
+  /**
+   * Makes everything written while handling this input durable, then hands back the output. This is
+   * the single place that enforces "persist before replying" (Figure 2: "Updated on stable storage
+   * before responding to RPCs"): no message leaves before {@code sync()} returns.
+   */
+  private Output finish(Outbox out) {
+    storage.sync();
+    return out.toOutput();
   }
 
   // ---- Elections (section 5.2) ----------------------------------------------------------------
@@ -389,7 +399,9 @@ public final class RaftNode {
   }
 
   private void persistTermAndVote() {
-    storage.saveTermAndVote(currentTerm, votedFor);
+    // The mutation saves "no vote", so a restarted server forgets whom it voted for.
+    Integer durableVote = config.has(Mutation.SKIP_PERSISTING_VOTED_FOR) ? null : votedFor;
+    storage.saveTermAndVote(currentTerm, durableVote);
   }
 
   /** Section 5.4.1: compare last terms first; with equal last terms, the longer log wins. */

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.TreeMap;
 import raftkv.check.SafetyChecker;
 import raftkv.sim.CounterStateMachine;
-import raftkv.storage.MemoryStorage;
+import raftkv.storage.SimStorage;
 
 /**
  * A cluster driven entirely by hand, for scenario tests like Figure 8: the test decides which
@@ -20,7 +20,7 @@ final class ManualCluster {
 
   private final List<Integer> ids;
   private final EnumSet<Mutation> mutations;
-  private final TreeMap<Integer, MemoryStorage> storages = new TreeMap<>();
+  private final TreeMap<Integer, SimStorage> storages = new TreeMap<>();
   private final TreeMap<Integer, RaftNode> running = new TreeMap<>();
   private final SafetyChecker checker = new SafetyChecker();
   private long now = 0;
@@ -29,7 +29,7 @@ final class ManualCluster {
     this.ids = List.copyOf(ids);
     this.mutations = mutations;
     for (int id : ids) {
-      storages.put(id, new MemoryStorage());
+      storages.put(id, new SimStorage());
       restart(id);
     }
   }
