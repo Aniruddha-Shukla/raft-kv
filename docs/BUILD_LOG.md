@@ -862,3 +862,13 @@ Second pass, fresh clone at commit 6b62766 (after the fixes):
    SIGKILLs: median stall 224.9 ms, p95 300.7 ms, every failover in one term. Before a fix,
    followers kept dead TCP connections to restarted peers and lost the first vote request;
    16 of 25 failovers then took two or more terms and the median was 420 ms.
+
+## 2026-12-14: live demo published
+
+- With the owner's go-ahead, the repository was made public (`gh repo edit --visibility
+  public`) and GitHub Pages was set to build from GitHub Actions (`POST /repos/.../pages`,
+  `build_type=workflow`).
+- `pages` workflow run 49351082478 deployed `visualizer/` in 12 s.
+- Checked in the browser at https://aniruddha-shukla.github.io/raft-kv/: the three traces are
+  listed, the 5-server partition trace replays (at 2,600 ms server 1 still leads term 1 on the
+  cut-off side while server 0 leads term 3), and the console shows no errors.
