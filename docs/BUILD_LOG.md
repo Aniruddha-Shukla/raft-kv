@@ -157,3 +157,80 @@ results), open issues, and three interview-style questions about the phase.
 2. Why must `votedFor` be saved before the RequestVoteReply is sent?
 3. A server was partitioned alone for a minute. What is its term when it comes back, and
    what happens to the current leader?
+
+---
+
+## 2026-12-14: Phase 3, log replication
+
+**What changed**
+- `raftkv.core`: `RaftLog` (1-based log; reports the lowest index changed since the checker
+  last looked), `RaftNode` now replicates: AppendEntries with the `prevLogIndex`/`prevLogTerm`
+  check, conflict truncation, `nextIndex`/`matchIndex`, the current-term commit rule,
+  `commitIndex`/`lastApplied` and applying to a `StateMachine`; `propose()` for client
+  commands (followers return a leader hint). New types: `Output`, `Applied`,
+  `ProposeResult`, `StateMachine`, `Mutation`. `AppendEntriesReply` carries `matchIndex`,
+  `conflictTerm` and `conflictIndex`.
+- `raftkv.storage`: `Storage` gains `loadLog`, `appendLog`, `truncateLog`.
+- `raftkv.sim`: `CounterStateMachine`, `ApplyListener`; `RaftCluster` keeps each server's
+  applied history, offers commands to leaders, and can switch on mutations.
+- `raftkv.check`: `SafetyChecker` checks all five properties of Figure 3 after every step:
+  Election Safety; Leader Append-Only (a leader of the same term before and after the step
+  changed nothing at or below its old last index); Log Matching (by induction: every log
+  holding entry (index, term) must agree on its command and on the previous entry's term);
+  Leader Completeness (a new leader holds every entry committed in earlier terms, and a
+  newly committed entry is in every leader of a higher term); State Machine Safety (no two
+  servers apply or commit different entries at one index).
+- ADR 0004 (commit rule, Figure 8 test, no no-op) and ADR 0005 (conflict rollback and
+  optimistic `nextIndex`).
+
+**The Figure 8 problem, in short.** An entry from an earlier term can sit on a majority and
+still be overwritten: S1 (term 2) copies index 2 to S2 and crashes; S5 wins term 3 and
+writes a different index 2; S1 returns, wins term 4 and copies its index 2 to S3. Now
+three servers hold it, but S5 can still win term 5 (its last term 3 beats their 2) and
+overwrite index 2 everywhere. So a leader counts replicas only for entries of its own term.
+
+**How it was verified** (`./gradlew build`: BUILD SUCCESSFUL, 50 tests, 0 failures)
+- Check 1: `ReplicationChaosTest.invariantsHoldAndEveryServerAppliesTheSameEntriesAcross1000Seeds`:
+  1,000 seeds (3 and 5 servers), 5% drop, 2% duplicate, 2% reorder, swarm profiles (per
+  seed: a command every 10 ms up to 30/100/400/1,500 ms; crash and partition probabilities
+  0.1/0.3/0.5; downtime up to 0.3/1/3 s) for 8 s of faults. All five invariants held at
+  every step; 135,356 entries committed in total.
+- Check 2: in the same test, after the faults: every server's applied history equals the
+  leader's whole log, in order, for every seed.
+- Check 3: `Figure8Test` (3 tests): states (a) to (e) by hand; the term-2 entry is not
+  committed in (c); S5 legally overwrites it in (d); committing a term-4 entry in (e)
+  commits index 2 and makes S5 unelectable.
+- Check 4 (mutation): `checkerCatchesCommittingEntriesFromEarlierTerms`: with
+  `COMMIT_ENTRIES_FROM_PREVIOUS_TERMS` on, the checker failed **1 of the 1,000 seeds**:
+  seed 298, `Leader Completeness violated: leader 2 of term 25 lacks committed entry
+  LogEntry[term=19, index=21, command=cmd-26] (t=5981)`. Replaying seed 298 with tracing
+  on gives the identical failure. The trace's node states show the Figure 8 pattern:
+  - t=5702 `partition [0, 4] | [1, 2, 3]`; node 4 is leader of term 23 (since t=5666) with
+    entries 21 and 22 from term 19, which nodes 1 and 0 also store;
+  - t=5791 node 4 (term 23) moves commitIndex to 22: the mutated rule counts the term-19
+    entries on nodes 4, 1 and 0;
+  - nodes 2 and 3 hold different entries 21 and 22 from term 21 (node 3 was leader of
+    term 21);
+  - t=5981 node 2 (last log term 21 > 19) wins term 25 with votes from nodes 1 and 3, and
+    the checker reports that the new leader lacks committed entry 21.
+  With the unmutated rule the same seed passes.
+- `RaftNodeReplicationTest`: 9 handler-level tests (receiver rules 1 to 5, conflict hints,
+  duplicates do not truncate, leader commit and retry from the conflict index).
+
+**Failing seed found and fixed:** seed 606 failed the convergence check: the final command
+of the run went to the term-4 leader, which then lost its leadership on the still-lossy
+network before replicating it. The new term-5 leader held term-4 entries it may not commit
+without an entry of its own term, and no more commands came. Not a Raft bug: the test sent
+a single command. It now retries every 500 ms like a real client;
+`seed606RegressionNewLeaderNeedsACommandOfItsOwnTermToCommit` keeps the seed.
+
+**Open issues**
+- The mutation is caught in 1 of 1,000 seeds only: the Figure 8 window needs a specific
+  sequence. Enough for the acceptance check; Phase 6's chaos runner runs it over more seeds.
+
+**Interview questions**
+1. Walk through Figure 8. Why is "stored on a majority" not enough to commit?
+2. Why does a follower set `commitIndex = min(leaderCommit, prevLogIndex + entries)`
+   instead of `min(leaderCommit, its last index)`?
+3. Your Log Matching check does not compare whole logs. Why is checking (command, previous
+   term) per (index, term) enough?
