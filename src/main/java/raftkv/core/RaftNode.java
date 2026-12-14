@@ -2,16 +2,19 @@ package raftkv.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import raftkv.storage.Storage;
 
 /**
  * One Raft server, written from Figure 2 of the Raft paper (Ongaro and Ousterhout, extended
- * version). This phase implements leader election (section 5.2).
+ * version): leader election (section 5.2) and log replication with the commit rule (sections 5.3
+ * and 5.4).
  *
  * <p>A RaftNode is a pure state machine. It has no threads, never reads a clock and never sends
- * anything: the caller passes in each message or tick together with the current time, and gets back
- * the messages to send. The simulator ({@code raftkv.sim.RaftSimNode}) drives it in tests; the TCP
+ * anything: the caller passes in each message, tick or client command together with the current
+ * time, and gets back an {@link Output} with the messages to send and the entries applied to the
+ * {@link StateMachine}. The simulator ({@code raftkv.sim.RaftSimNode}) drives it in tests; the TCP
  * node process drives it in production. Durable state is written to {@link Storage} before a method
  * returns, so it is always saved before any reply leaves the server.
  */
@@ -19,48 +22,78 @@ public final class RaftNode {
   private final RaftConfig config;
   private final Storage storage;
   private final RandomSource random;
+  private final StateMachine stateMachine;
 
   // Persistent state on all servers (Figure 2). Always equal to what is in storage.
   private long currentTerm;
   private Integer votedFor;
+  private final RaftLog log;
 
-  // Volatile state.
+  // Volatile state on all servers (Figure 2).
+  private long commitIndex = 0;
+  private long lastApplied = 0;
+
+  // Volatile state on leaders (Figure 2), reinitialized after each election.
+  private final TreeMap<Integer, Long> nextIndex = new TreeMap<>();
+  private final TreeMap<Integer, Long> matchIndex = new TreeMap<>();
+
+  // Bookkeeping that is not in Figure 2.
   private Role role = Role.FOLLOWER;
   private Integer leaderId = null; // the leader of currentTerm, if known (for redirecting clients)
   private long electionDeadline;
   private long nextHeartbeatAt = 0;
   private final TreeSet<Integer> votesReceived = new TreeSet<>();
 
-  /** Starts (or restarts) a server from whatever its storage holds, as a follower. */
-  public RaftNode(RaftConfig config, Storage storage, RandomSource random, long now) {
+  /** Collects what one input produces; returned as an {@link Output}. */
+  private static final class Outbox {
+    final List<Send> messages = new ArrayList<>();
+    final List<Applied> applied = new ArrayList<>();
+
+    Output toOutput() {
+      return new Output(messages, applied);
+    }
+  }
+
+  /**
+   * Starts (or restarts) a server from whatever its storage holds, as a follower. The state machine
+   * starts empty: committed entries are applied again once the commit index is learned.
+   */
+  public RaftNode(
+      RaftConfig config,
+      Storage storage,
+      RandomSource random,
+      StateMachine stateMachine,
+      long now) {
     this.config = config;
     this.storage = storage;
     this.random = random;
+    this.stateMachine = stateMachine;
     this.currentTerm = storage.currentTerm();
     this.votedFor = storage.votedFor();
+    this.log = new RaftLog(storage.loadLog());
     resetElectionTimer(now);
   }
 
   // ---- Inputs ---------------------------------------------------------------------------------
 
   /** Called regularly; starts an election or sends heartbeats when their time has come. */
-  public List<Send> onTick(long now) {
-    List<Send> out = new ArrayList<>();
+  public Output onTick(long now) {
+    Outbox out = new Outbox();
     if (role == Role.LEADER) {
       if (now >= nextHeartbeatAt) {
-        sendHeartbeats(now, out);
+        sendAppendEntriesToAll(now, out);
       }
     } else if (now >= electionDeadline) {
       // Fig. 2, Followers rule 2 and Candidates rule 4: if the election timeout elapses without
       // hearing from a leader or granting a vote, start a (new) election.
       startElection(now, out);
     }
-    return out;
+    return out.toOutput();
   }
 
   /** Handles one message from server {@code from}. */
-  public List<Send> onMessage(int from, RaftMessage message, long now) {
-    List<Send> out = new ArrayList<>();
+  public Output onMessage(int from, RaftMessage message, long now) {
+    Outbox out = new Outbox();
     // Fig. 2, All Servers rule 2: if a message contains term T > currentTerm, set currentTerm = T
     // and convert to follower. This is how stale leaders and candidates find out they are stale.
     if (message.term() > currentTerm) {
@@ -70,14 +103,31 @@ public final class RaftNode {
       case RequestVote request -> handleRequestVote(from, request, now, out);
       case RequestVoteReply reply -> handleRequestVoteReply(from, reply, now, out);
       case AppendEntries request -> handleAppendEntries(from, request, now, out);
-      case AppendEntriesReply reply -> handleAppendEntriesReply(from, reply);
+      case AppendEntriesReply reply -> handleAppendEntriesReply(from, reply, out);
     }
-    return out;
+    return out.toOutput();
+  }
+
+  /**
+   * A client command. Only the leader accepts it (Fig. 2, Leaders rule 2: "If command received from
+   * client: append entry to local log"); it is replicated at once and applied once committed.
+   */
+  public ProposeResult propose(String command, long now) {
+    Outbox out = new Outbox();
+    if (role != Role.LEADER) {
+      return ProposeResult.notLeader(leaderId, out.toOutput());
+    }
+    LogEntry entry = new LogEntry(currentTerm, log.lastIndex() + 1, command);
+    log.append(entry);
+    storage.appendLog(List.of(entry));
+    advanceCommitIndex(out); // a one-server cluster commits at once
+    sendAppendEntriesToAll(now, out);
+    return new ProposeResult(true, entry.index(), entry.term(), leaderId, out.toOutput());
   }
 
   // ---- Elections (section 5.2) ----------------------------------------------------------------
 
-  private void startElection(long now, List<Send> out) {
+  private void startElection(long now, Outbox out) {
     // Fig. 2, Candidates: increment currentTerm, vote for self, reset the election timer,
     // send RequestVote to all other servers.
     currentTerm++;
@@ -93,19 +143,21 @@ public final class RaftNode {
       return;
     }
     for (int peer : config.peers()) {
-      out.add(
+      out.messages.add(
           new Send(
-              peer, new RequestVote(currentTerm, config.nodeId(), lastLogIndex(), lastLogTerm())));
+              peer,
+              new RequestVote(currentTerm, config.nodeId(), log.lastIndex(), log.lastTerm())));
     }
   }
 
-  private void handleRequestVote(int from, RequestVote request, long now, List<Send> out) {
+  private void handleRequestVote(int from, RequestVote request, long now, Outbox out) {
     // Fig. 2, RequestVote receiver rule 1: reply false if term < currentTerm. (A higher term was
     // already adopted above, so here the request is either stale or for our current term.)
     boolean termOk = request.term() == currentTerm;
     // Rule 2: grant only if we have not voted for someone else in this term ...
     boolean notVotedForOther = votedFor == null || votedFor == request.candidateId();
-    // ... and the candidate's log is at least as up-to-date as ours (section 5.4.1).
+    // ... and the candidate's log is at least as up-to-date as ours (section 5.4.1). This is
+    // what guarantees that a new leader holds every committed entry (Leader Completeness).
     boolean logOk = isAtLeastAsUpToDate(request.lastLogTerm(), request.lastLogIndex());
     boolean grant = termOk && notVotedForOther && logOk;
     if (grant) {
@@ -113,10 +165,10 @@ public final class RaftNode {
       persistTermAndVote(); // the vote must be durable before the reply leaves (section 5.2)
       resetElectionTimer(now); // Fig. 2, Followers rule 2: granting a vote resets the timer
     }
-    out.add(new Send(from, new RequestVoteReply(currentTerm, grant)));
+    out.messages.add(new Send(from, new RequestVoteReply(currentTerm, grant)));
   }
 
-  private void handleRequestVoteReply(int from, RequestVoteReply reply, long now, List<Send> out) {
+  private void handleRequestVoteReply(int from, RequestVoteReply reply, long now, Outbox out) {
     if (role != Role.CANDIDATE || reply.term() != currentTerm) {
       return; // a late answer from an earlier election
     }
@@ -129,48 +181,188 @@ public final class RaftNode {
     }
   }
 
-  private void becomeLeader(long now, List<Send> out) {
+  private void becomeLeader(long now, Outbox out) {
     role = Role.LEADER;
     leaderId = config.nodeId();
-    // Fig. 2, Leaders rule 1: upon election, send initial empty AppendEntries (heartbeats) to
-    // each server, and repeat during idle periods to prevent election timeouts.
-    sendHeartbeats(now, out);
+    // Fig. 2, "Volatile state on leaders": nextIndex starts just after the leader's last entry,
+    // matchIndex at 0, for every follower.
+    for (int peer : config.peers()) {
+      nextIndex.put(peer, log.lastIndex() + 1);
+      matchIndex.put(peer, 0L);
+    }
+    // Fig. 2, Leaders rule 1: upon election, send initial AppendEntries (heartbeats) to each
+    // server, and repeat during idle periods to prevent election timeouts.
+    sendAppendEntriesToAll(now, out);
   }
 
-  private void sendHeartbeats(long now, List<Send> out) {
+  // ---- Log replication, leader side (sections 5.3 and 5.4) -----------------------------------
+
+  private void sendAppendEntriesToAll(long now, Outbox out) {
     for (int peer : config.peers()) {
-      out.add(
-          new Send(
-              peer,
-              new AppendEntries(
-                  currentTerm, config.nodeId(), lastLogIndex(), lastLogTerm(), List.of(), 0)));
+      sendAppendEntries(peer, out);
     }
     nextHeartbeatAt = now + config.heartbeatIntervalMillis();
   }
 
-  // ---- AppendEntries (heartbeats only in this phase) ------------------------------------------
+  /**
+   * Fig. 2, Leaders rule 3: send the follower the entries starting at its nextIndex (none if it is
+   * up to date: then this is a heartbeat). nextIndex then moves past what was sent, so the next
+   * message carries only newer entries (pipelining, ADR 0005). If a message is lost, the follower
+   * rejects the next one and nextIndex moves back.
+   */
+  private void sendAppendEntries(int peer, Outbox out) {
+    long next = nextIndex.get(peer);
+    long prevLogIndex = next - 1;
+    List<LogEntry> entries = log.entriesFrom(next, config.maxEntriesPerAppend());
+    out.messages.add(
+        new Send(
+            peer,
+            new AppendEntries(
+                currentTerm,
+                config.nodeId(),
+                prevLogIndex,
+                log.termAt(prevLogIndex),
+                entries,
+                commitIndex)));
+    nextIndex.put(peer, next + entries.size());
+  }
 
-  private void handleAppendEntries(int from, AppendEntries request, long now, List<Send> out) {
+  private void handleAppendEntriesReply(int from, AppendEntriesReply reply, Outbox out) {
+    if (role != Role.LEADER || reply.term() != currentTerm) {
+      return; // a late answer to a leader of an earlier term
+    }
+    if (reply.success()) {
+      // Fig. 2, Leaders rule 3.1: update nextIndex and matchIndex for the follower. Replies can
+      // arrive out of order, so matchIndex only ever grows.
+      if (reply.matchIndex() > matchIndex.get(from)) {
+        matchIndex.put(from, reply.matchIndex());
+      }
+      nextIndex.put(from, Math.max(nextIndex.get(from), matchIndex.get(from) + 1));
+      advanceCommitIndex(out);
+      if (nextIndex.get(from) <= log.lastIndex()) {
+        sendAppendEntries(from, out); // more than one message's worth was missing
+      }
+    } else {
+      // Fig. 2, Leaders rule 3.2: the follower's log does not match at prevLogIndex; move
+      // nextIndex back and retry. Section 5.3: jump straight to the start of the conflicting
+      // term (or the end of a short log) instead of one entry per round trip (ADR 0005).
+      long retryFrom = reply.conflictIndex();
+      retryFrom = Math.max(retryFrom, matchIndex.get(from) + 1); // never behind a known match
+      retryFrom = Math.min(retryFrom, log.lastIndex() + 1);
+      nextIndex.put(from, retryFrom);
+      sendAppendEntries(from, out);
+    }
+  }
+
+  /**
+   * Fig. 2, Leaders rule 4: if there is an N > commitIndex such that a majority of matchIndex[i] >=
+   * N and log[N].term == currentTerm, set commitIndex = N.
+   *
+   * <p>The "current term" condition is section 5.4.2: an entry from an earlier term may be stored
+   * on a majority and still be overwritten by a later leader (Figure 8). Entries from earlier terms
+   * are committed only indirectly, when an entry of the current term after them commits.
+   */
+  private void advanceCommitIndex(Outbox out) {
+    boolean currentTermOnly = !config.has(Mutation.COMMIT_ENTRIES_FROM_PREVIOUS_TERMS);
+    for (long n = log.lastIndex(); n > commitIndex; n--) {
+      if (log.termAt(n) != currentTerm) {
+        if (currentTermOnly) {
+          break; // every earlier entry is from an earlier term too
+        }
+      }
+      if (replicaCount(n) >= config.majority()) {
+        commitIndex = n;
+        break;
+      }
+    }
+    applyCommitted(out);
+  }
+
+  /** How many servers (including this leader) are known to store the entry at {@code index}. */
+  private int replicaCount(long index) {
+    int count = 1;
+    for (long match : matchIndex.values()) {
+      if (match >= index) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  // ---- Log replication, follower side ---------------------------------------------------------
+
+  private void handleAppendEntries(int from, AppendEntries request, long now, Outbox out) {
     // Fig. 2, AppendEntries receiver rule 1: reply false if term < currentTerm.
     if (request.term() < currentTerm) {
-      out.add(new Send(from, new AppendEntriesReply(currentTerm, false)));
+      out.messages.add(new Send(from, new AppendEntriesReply(currentTerm, false, 0, 0, 0)));
       return;
     }
     if (role == Role.LEADER) {
       // Two leaders in one term would break Election Safety; the safety checker reports it.
-      out.add(new Send(from, new AppendEntriesReply(currentTerm, false)));
+      out.messages.add(new Send(from, new AppendEntriesReply(currentTerm, false, 0, 0, 0)));
       return;
     }
     // Section 5.2: a candidate that hears from the leader of its term becomes a follower.
     role = Role.FOLLOWER;
     leaderId = request.leaderId();
     resetElectionTimer(now); // Fig. 2, Followers rule 2: we heard from the current leader
-    out.add(new Send(from, new AppendEntriesReply(currentTerm, true)));
+
+    // Rule 2: reply false if the log has no entry at prevLogIndex whose term is prevLogTerm.
+    if (request.prevLogIndex() > log.lastIndex()) {
+      out.messages.add(
+          new Send(from, new AppendEntriesReply(currentTerm, false, 0, 0, log.lastIndex() + 1)));
+      return;
+    }
+    long termThere = log.termAt(request.prevLogIndex());
+    if (termThere != request.prevLogTerm()) {
+      long firstOfTerm = log.firstIndexOfTermEndingAt(request.prevLogIndex());
+      out.messages.add(
+          new Send(from, new AppendEntriesReply(currentTerm, false, 0, termThere, firstOfTerm)));
+      return;
+    }
+
+    // Rules 3 and 4: delete an existing entry that conflicts with a new one (same index,
+    // different term) and everything after it; append the new entries not already present.
+    // Entries that already match are kept: a delayed, duplicated AppendEntries must never cut
+    // off entries that a newer message added.
+    List<LogEntry> appended = new ArrayList<>();
+    for (LogEntry entry : request.entries()) {
+      if (entry.index() <= log.lastIndex()) {
+        if (log.termAt(entry.index()) == entry.term()) {
+          continue;
+        }
+        log.truncateFrom(entry.index());
+        storage.truncateLog(entry.index());
+      }
+      log.append(entry);
+      appended.add(entry);
+    }
+    if (!appended.isEmpty()) {
+      storage.appendLog(appended);
+    }
+
+    // Rule 5: if leaderCommit > commitIndex, set commitIndex = min(leaderCommit, index of last
+    // new entry). Only entries verified to match the leader's log may be committed here.
+    long lastVerifiedIndex = request.prevLogIndex() + request.entries().size();
+    long newCommit = Math.min(request.leaderCommit(), lastVerifiedIndex);
+    if (newCommit > commitIndex) {
+      commitIndex = newCommit;
+      applyCommitted(out);
+    }
+    out.messages.add(
+        new Send(from, new AppendEntriesReply(currentTerm, true, lastVerifiedIndex, 0, 0)));
   }
 
-  private void handleAppendEntriesReply(int from, AppendEntriesReply reply) {
-    // Nothing to do with a heartbeat answer yet: a higher term was already handled in
-    // onMessage. Log replication (Phase 3) uses these replies.
+  // ---- Applying committed entries -------------------------------------------------------------
+
+  /** Fig. 2, All Servers rule 1: if commitIndex > lastApplied, apply entries in order. */
+  private void applyCommitted(Outbox out) {
+    while (lastApplied < commitIndex) {
+      lastApplied++;
+      LogEntry entry = log.entryAt(lastApplied);
+      String result = stateMachine.apply(entry);
+      out.applied.add(new Applied(entry, result));
+    }
   }
 
   // ---- Helpers --------------------------------------------------------------------------------
@@ -185,7 +377,7 @@ public final class RaftNode {
     persistTermAndVote();
     if (wasLeaderOrCandidate) {
       // A former leader has no running election timer; give it a fresh one rather than letting
-      // it start an election on the very next tick.
+      // it start an election on the very next tick (ADR 0003).
       resetElectionTimer(now);
     }
   }
@@ -200,20 +392,12 @@ public final class RaftNode {
     storage.saveTermAndVote(currentTerm, votedFor);
   }
 
-  /** Section 5.4.1: compare last terms first, then log lengths. */
+  /** Section 5.4.1: compare last terms first; with equal last terms, the longer log wins. */
   private boolean isAtLeastAsUpToDate(long otherLastTerm, long otherLastIndex) {
-    if (otherLastTerm != lastLogTerm()) {
-      return otherLastTerm > lastLogTerm();
+    if (otherLastTerm != log.lastTerm()) {
+      return otherLastTerm > log.lastTerm();
     }
-    return otherLastIndex >= lastLogIndex();
-  }
-
-  private long lastLogIndex() {
-    return 0; // the log arrives in Phase 3
-  }
-
-  private long lastLogTerm() {
-    return 0;
+    return otherLastIndex >= log.lastIndex();
   }
 
   // ---- Read-only view for the simulator, checkers and tests ------------------------------------
@@ -237,5 +421,18 @@ public final class RaftNode {
   /** The leader of the current term if this server knows it, else null. */
   public Integer leaderId() {
     return leaderId;
+  }
+
+  public long commitIndex() {
+    return commitIndex;
+  }
+
+  public long lastApplied() {
+    return lastApplied;
+  }
+
+  /** The log, for reading. Only this class changes it. */
+  public RaftLog log() {
+    return log;
   }
 }

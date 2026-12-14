@@ -10,6 +10,7 @@ import raftkv.core.RaftNode;
 import raftkv.core.RandomSource;
 import raftkv.core.RequestVoteReply;
 import raftkv.core.Role;
+import raftkv.sim.CounterStateMachine;
 import raftkv.storage.MemoryStorage;
 
 /** Proves the safety checks fire on states that break them, so a passing run means something. */
@@ -19,7 +20,13 @@ class SafetyCheckerTest {
 
   /** Makes a server leader of term 1 by feeding it a (possibly forged) vote. */
   private static RaftNode leaderOfTermOne(int id, int voter) {
-    RaftNode raft = new RaftNode(RaftConfig.withDefaults(id, CLUSTER), new MemoryStorage(), MIN, 0);
+    RaftNode raft =
+        new RaftNode(
+            RaftConfig.withDefaults(id, CLUSTER),
+            new MemoryStorage(),
+            MIN,
+            new CounterStateMachine(),
+            0);
     raft.onTick(150); // times out: candidate in term 1
     raft.onMessage(voter, new RequestVoteReply(1, true), 151);
     assertThat(raft.role()).isEqualTo(Role.LEADER);
@@ -31,7 +38,7 @@ class SafetyCheckerTest {
     RaftNode first = leaderOfTermOne(0, 2);
     RaftNode second = leaderOfTermOne(1, 2); // server 2 "voted twice": the bug we must catch
     SafetyChecker checker = new SafetyChecker();
-    assertThatThrownBy(() -> checker.electionSafety(List.of(first, second), 200))
+    assertThatThrownBy(() -> checker.electionSafety(List.of(first, second)))
         .isInstanceOf(InvariantViolation.class)
         .hasMessageContaining("Election Safety")
         .hasMessageContaining("term 1");
@@ -40,9 +47,9 @@ class SafetyCheckerTest {
   @Test
   void twoLeadersAreReportedEvenIfTheFirstCrashedBeforeTheSecondWasElected() {
     SafetyChecker checker = new SafetyChecker();
-    checker.electionSafety(List.of(leaderOfTermOne(0, 2)), 200); // seen, then "crashes"
+    checker.electionSafety(List.of(leaderOfTermOne(0, 2))); // seen, then "crashes"
     RaftNode second = leaderOfTermOne(1, 2);
-    assertThatThrownBy(() -> checker.electionSafety(List.of(second), 300))
+    assertThatThrownBy(() -> checker.electionSafety(List.of(second)))
         .isInstanceOf(InvariantViolation.class);
   }
 }
