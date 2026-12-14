@@ -344,3 +344,71 @@ V's second), and two leaders in one term can overwrite each other's committed en
 2. Why must duplicate detection live in the replicated state machine and not in the leader's
    memory?
 3. Why is a read through the log linearizable, and why is a local read on the leader not?
+
+## 2026-12-14: Phase 6, linearizability checker and chaos testing
+
+**What changed**
+- `raftkv.check.LinearizabilityChecker`: Wing and Gong search with Lowe-style memoization of
+  (linearized set, value), per key, operations that never returned placed at the end, a
+  search budget that reports `GAVE_UP` (a failure, never a pass). ADR 0009 walks through it
+  with a four-operation example.
+- `raftkv.check.ChaosRun`: one deterministic seed. Swarm scenario from the seed (3 or 5
+  servers; 2 to 5 clients; one hot key or three keys; delay up to 5, 20 or 50 ms; loss 0, 2 or
+  10%; duplication 0, 2 or 10%; reordering 0, 2 or 5%; crash and partition rates 0.1 to 0.5;
+  downtime up to 0.3, 1 or 3 s; client retry after 100, 300 or 1000 ms); faults for 8 s, then
+  heal and restart all; stop at 12 s; invariants after every step, history at the end.
+- `raftkv.chaos.ChaosMain` and `./gradlew simulate` (`-Pseeds=N`, `-Pseed=S -Ptrace`,
+  `-Pmutation=NAME`, `-Pfirst`, `-Pthreads`, `-Pout`). The only code with threads and a wall
+  clock, in its own package outside the deterministic ones (ADR 0009). Prints the first failing
+  seed and its replay command; writes a JSON summary.
+- New mutation `SERVE_READS_LOCALLY` (a leader answers GET from its own state);
+  `KvCluster.Bugs.named(...)` maps the command-line names `no-dedup`, `local-reads`,
+  `commit-old-terms`, `forget-vote`.
+- CI also runs 500 chaos seeds.
+
+**How it was verified** (`./gradlew build`: BUILD SUCCESSFUL, 93 tests, 0 failures)
+- `LinearizabilityCheckerTest` (16): sequential and concurrent histories, the ADR example
+  both ways, stale reads, reads that see a write and then stop seeing it, pending writes that
+  may or may not have happened (but cannot be seen early or undone), double appends, keys
+  checked separately, the budget, and 300 generated histories from a correct map (all pass)
+  each with one read corrupted (all fail).
+- Check 1, **10,000 seeds** (`./gradlew simulate -Pseeds=10000 -Pout=bench/results/chaos-10000.json`):
+  **0 failures** (zero invariant violations, zero linearizability violations, no exceptions,
+  checker never gave up). 66.4 s wall clock on 8 threads (Apple M1, 8 cores, Java 25.0.1).
+  3,260,128 operations invoked, 3,235,389 returned; 97,934 crashes and 107,329 partitions
+  injected; 1,176,378 client retries; 120,841,321 simulator steps.
+- Check 3, checker cost: largest history 3,762 operations (seed 3185; 3,761 on one key),
+  checked in 8.33 ms. Slowest check: seed 22, 1,408 operations, 97.86 ms (26,757 search
+  steps). Times are wall clock while 8 seeds run at once, so they are noisy upper bounds.
+- Check 2, mutations (1,000 seeds each, results in `bench/results/mutation-*.json`):
+
+  | mutation | seeds caught | how | first seed |
+  |---|---|---|---|
+  | `local-reads` | 221 / 1000 | not linearizable | 1 |
+  | `no-dedup` | 817 / 1000 | not linearizable | 1 |
+  | `commit-old-terms` | 2 / 1000 | Leader Completeness | 417 |
+  | `forget-vote` | 12 / 1000 | Election Safety | 124 |
+
+  `ChaosRunTest` checks that both KV mutations are caught and that the first failing seed
+  replays to the same failure message and the same trace hash.
+- `local-reads`, seed 1 (from the replayed trace): client c101's PUT on k0 returned at
+  t=642. Its next operation, a GET invoked at t=655, kept timing out through crashes and
+  partitions. At t=8176 it reached node 1, which had restarted at t=7885 and just become
+  leader of term 5: 11 entries in its log, but commitIndex 0 and nothing applied, because a
+  new leader only learns what is committed once an entry of its own term commits (ADR 0004).
+  With the bug it answered from its empty state: "absent". No order of operations explains
+  a read that misses the client's own completed write.
+- `no-dedup`, seed 1: a GET returned `"c100.8,c100.9,c100.9,"`: append `c100.9,` was retried
+  and both copies were applied.
+
+**Open issues**
+- The checker is exponential in the worst case (ADR 0009); fine for at most 5 overlapping
+  operations. Failure messages give the deepest point of the search, not a minimal
+  counterexample; the trace is the real explanation.
+
+**Interview questions**
+1. What does linearizable mean, in one sentence? How is it different from serializable?
+2. Walk through how the checker decides a four-operation history. Why does memoizing
+   (linearized set, value) keep it fast, and why can each key be checked on its own?
+3. A new leader answers a read from its own state machine. Describe exactly how that returns
+   a stale value even though it really is the leader (seed 1).

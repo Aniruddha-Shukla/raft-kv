@@ -20,7 +20,8 @@ src/main/java/raftkv/
   core/              Raft itself: pure, deterministic, no threads, no clock, no I/O
   kv/                the key-value state machine and client sessions
   sim/               deterministic simulator: clock, network, faults, traces
-  check/             safety-invariant checks and the linearizability checker
+  check/             safety-invariant checks, the linearizability checker, one chaos run
+  chaos/             ./gradlew simulate driver: runs many seeds in parallel (not deterministic)
   storage/           durable storage: in-memory (simulated) and file-based
   net/               real TCP transport and the node process
   bench/             load generator and benchmark reports

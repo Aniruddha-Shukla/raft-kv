@@ -1,0 +1,35 @@
+{
+  "first_seed" : 1,
+  "seeds" : 10000,
+  "mutation" : "none",
+  "threads" : 8,
+  "wall_clock_seconds" : 66.4,
+  "failures" : 0,
+  "failures_by_kind" : { },
+  "first_failures" : [ ],
+  "operations_invoked" : 3260128,
+  "operations_returned" : 3235389,
+  "crashes_injected" : 97934,
+  "partitions_injected" : 107329,
+  "client_retries" : 1176378,
+  "simulator_steps" : 120841321,
+  "simulated_seconds_per_seed" : 12,
+  "largest_history" : {
+    "seed" : 3185,
+    "operations" : 3762,
+    "check_millis" : 8.33
+  },
+  "largest_single_key_history" : {
+    "seed" : 3185,
+    "operations" : 3761,
+    "check_millis" : 8.33
+  },
+  "slowest_check" : {
+    "seed" : 22,
+    "operations" : 1408,
+    "check_millis" : 97.86,
+    "search_steps" : 26757
+  },
+  "java" : "25.0.1",
+  "cpus" : 8
+}
