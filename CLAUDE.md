@@ -54,6 +54,7 @@ Do not copy or adapt code from MIT 6.5840 (6.824) labs or any other Raft impleme
 ./gradlew clusterCheck          # real processes: kill one, kill two, restart, no data lost
 ./gradlew bench -Pnodes=3 -Pclients=16 -Pseconds=30   # throughput and latency (Phase 8)
 ./gradlew failover -Pkills=25   # leader failover time
+# clusterCheck, bench and failover write to run/ (git-ignored) unless given -Pout=FILE
 ./scripts/run-benchmarks.sh     # all of the above into bench/results/ (about 11 minutes)
 ./gradlew resultsTables -Pwrite # rebuild the README tables from bench/results/
 ./gradlew demoTraces            # re-record visualizer/traces/ (deterministic: same files each time)

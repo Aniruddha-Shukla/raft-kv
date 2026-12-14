@@ -63,7 +63,7 @@ public final class FailoverBench {
     TreeMap<String, String> options = Options.parse(args);
     int kills = Integer.parseInt(options.getOrDefault("kills", "25"));
     int port = Integer.parseInt(options.getOrDefault("port", "17200"));
-    String out = options.getOrDefault("out", "bench/results/failover.json");
+    String out = options.getOrDefault("out", Results.SCRATCH_DIR + "failover.json");
     long reconnectMaxMillis =
         Long.parseLong(
             options.getOrDefault(
