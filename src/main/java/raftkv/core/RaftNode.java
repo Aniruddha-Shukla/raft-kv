@@ -8,8 +8,8 @@ import raftkv.storage.Storage;
 
 /**
  * One Raft server, written from Figure 2 of the Raft paper (Ongaro and Ousterhout, extended
- * version): leader election (section 5.2) and log replication with the commit rule (sections 5.3
- * and 5.4).
+ * version): leader election (section 5.2), log replication with the commit rule (sections 5.3 and
+ * 5.4), and snapshots with log compaction (section 7, Figure 13).
  *
  * <p>A RaftNode is a pure state machine. It has no threads, never reads a clock and never sends
  * anything: the caller passes in each message, tick or client command together with the current
@@ -44,6 +44,11 @@ public final class RaftNode {
   private long nextHeartbeatAt = 0;
   private final TreeSet<Integer> votesReceived = new TreeSet<>();
 
+  // Section 7: the latest snapshot (null if none). The log's base is always its last entry.
+  private Snapshot snapshot;
+  private long snapshotsTaken = 0;
+  private long snapshotsInstalled = 0;
+
   /** Collects what one input produces; returned as an {@link Output}. */
   private static final class Outbox {
     final List<Send> messages = new ArrayList<>();
@@ -56,7 +61,8 @@ public final class RaftNode {
 
   /**
    * Starts (or restarts) a server from whatever its storage holds, as a follower. The state machine
-   * starts empty: committed entries are applied again once the commit index is learned.
+   * starts from the stored snapshot, if any (everything in it was committed and applied), else
+   * empty; the committed entries after it are applied again once the commit index is learned.
    */
   public RaftNode(
       RaftConfig config,
@@ -70,7 +76,16 @@ public final class RaftNode {
     this.stateMachine = stateMachine;
     this.currentTerm = storage.currentTerm();
     this.votedFor = storage.votedFor();
-    this.log = new RaftLog(storage.loadLog());
+    this.snapshot = storage.loadSnapshot();
+    if (snapshot == null) {
+      this.log = new RaftLog(0, 0, storage.loadLog());
+    } else {
+      this.log =
+          new RaftLog(snapshot.lastIncludedIndex(), snapshot.lastIncludedTerm(), storage.loadLog());
+      stateMachine.restoreSnapshot(snapshot.data());
+      commitIndex = snapshot.lastIncludedIndex();
+      lastApplied = snapshot.lastIncludedIndex();
+    }
     resetElectionTimer(now);
   }
 
@@ -104,6 +119,8 @@ public final class RaftNode {
       case RequestVoteReply reply -> handleRequestVoteReply(from, reply, now, out);
       case AppendEntries request -> handleAppendEntries(from, request, now, out);
       case AppendEntriesReply reply -> handleAppendEntriesReply(from, reply, out);
+      case InstallSnapshot request -> handleInstallSnapshot(from, request, now, out);
+      case InstallSnapshotReply reply -> handleInstallSnapshotReply(from, reply, out);
     }
     return finish(out);
   }
@@ -219,9 +236,16 @@ public final class RaftNode {
    * up to date: then this is a heartbeat). nextIndex then moves past what was sent, so the next
    * message carries only newer entries (pipelining, ADR 0005). If a message is lost, the follower
    * rejects the next one and nextIndex moves back.
+   *
+   * <p>Section 7: if the entries the follower needs were already compacted into the snapshot, send
+   * the snapshot instead.
    */
   private void sendAppendEntries(int peer, Outbox out) {
     long next = nextIndex.get(peer);
+    if (next <= log.snapshotIndex()) {
+      sendSnapshot(peer, out);
+      return;
+    }
     long prevLogIndex = next - 1;
     List<LogEntry> entries = log.entriesFrom(next, config.maxEntriesPerAppend());
     out.messages.add(
@@ -237,21 +261,26 @@ public final class RaftNode {
     nextIndex.put(peer, next + entries.size());
   }
 
+  /** Figure 13: the whole snapshot in one message; nextIndex moves past it, as for entries. */
+  private void sendSnapshot(int peer, Outbox out) {
+    out.messages.add(
+        new Send(
+            peer,
+            new InstallSnapshot(
+                currentTerm,
+                config.nodeId(),
+                snapshot.lastIncludedIndex(),
+                snapshot.lastIncludedTerm(),
+                snapshot.data())));
+    nextIndex.put(peer, snapshot.lastIncludedIndex() + 1);
+  }
+
   private void handleAppendEntriesReply(int from, AppendEntriesReply reply, Outbox out) {
     if (role != Role.LEADER || reply.term() != currentTerm) {
       return; // a late answer to a leader of an earlier term
     }
     if (reply.success()) {
-      // Fig. 2, Leaders rule 3.1: update nextIndex and matchIndex for the follower. Replies can
-      // arrive out of order, so matchIndex only ever grows.
-      if (reply.matchIndex() > matchIndex.get(from)) {
-        matchIndex.put(from, reply.matchIndex());
-      }
-      nextIndex.put(from, Math.max(nextIndex.get(from), matchIndex.get(from) + 1));
-      advanceCommitIndex(out);
-      if (nextIndex.get(from) <= log.lastIndex()) {
-        sendAppendEntries(from, out); // more than one message's worth was missing
-      }
+      recordFollowerProgress(from, reply.matchIndex(), out);
     } else {
       // Fig. 2, Leaders rule 3.2: the follower's log does not match at prevLogIndex; move
       // nextIndex back and retry. Section 5.3: jump straight to the start of the conflicting
@@ -260,7 +289,29 @@ public final class RaftNode {
       retryFrom = Math.max(retryFrom, matchIndex.get(from) + 1); // never behind a known match
       retryFrom = Math.min(retryFrom, log.lastIndex() + 1);
       nextIndex.put(from, retryFrom);
-      sendAppendEntries(from, out);
+      sendAppendEntries(from, out); // sends the snapshot if retryFrom is inside it
+    }
+  }
+
+  private void handleInstallSnapshotReply(int from, InstallSnapshotReply reply, Outbox out) {
+    if (role != Role.LEADER || reply.term() != currentTerm) {
+      return;
+    }
+    recordFollowerProgress(from, reply.matchIndex(), out);
+  }
+
+  /**
+   * Fig. 2, Leaders rule 3.1: the follower holds everything up to {@code followerMatch}; update
+   * nextIndex and matchIndex. Replies can arrive out of order, so matchIndex only ever grows.
+   */
+  private void recordFollowerProgress(int from, long followerMatch, Outbox out) {
+    if (followerMatch > matchIndex.get(from)) {
+      matchIndex.put(from, followerMatch);
+    }
+    nextIndex.put(from, Math.max(nextIndex.get(from), matchIndex.get(from) + 1));
+    advanceCommitIndex(out);
+    if (nextIndex.get(from) <= log.lastIndex()) {
+      sendAppendEntries(from, out); // more than one message's worth was missing
     }
   }
 
@@ -318,17 +369,22 @@ public final class RaftNode {
     resetElectionTimer(now); // Fig. 2, Followers rule 2: we heard from the current leader
 
     // Rule 2: reply false if the log has no entry at prevLogIndex whose term is prevLogTerm.
-    if (request.prevLogIndex() > log.lastIndex()) {
-      out.messages.add(
-          new Send(from, new AppendEntriesReply(currentTerm, false, 0, 0, log.lastIndex() + 1)));
-      return;
-    }
-    long termThere = log.termAt(request.prevLogIndex());
-    if (termThere != request.prevLogTerm()) {
-      long firstOfTerm = log.firstIndexOfTermEndingAt(request.prevLogIndex());
-      out.messages.add(
-          new Send(from, new AppendEntriesReply(currentTerm, false, 0, termThere, firstOfTerm)));
-      return;
+    // If prevLogIndex is inside our snapshot there is nothing to compare: everything in a snapshot
+    // is committed, and every leader holds the committed entries (Leader Completeness), so the
+    // logs match there. The entries of the message that fall inside the snapshot are skipped.
+    if (request.prevLogIndex() >= log.snapshotIndex()) {
+      if (request.prevLogIndex() > log.lastIndex()) {
+        out.messages.add(
+            new Send(from, new AppendEntriesReply(currentTerm, false, 0, 0, log.lastIndex() + 1)));
+        return;
+      }
+      long termThere = log.termAt(request.prevLogIndex());
+      if (termThere != request.prevLogTerm()) {
+        long firstOfTerm = log.firstIndexOfTermEndingAt(request.prevLogIndex());
+        out.messages.add(
+            new Send(from, new AppendEntriesReply(currentTerm, false, 0, termThere, firstOfTerm)));
+        return;
+      }
     }
 
     // Rules 3 and 4: delete an existing entry that conflicts with a new one (same index,
@@ -337,6 +393,9 @@ public final class RaftNode {
     // off entries that a newer message added.
     List<LogEntry> appended = new ArrayList<>();
     for (LogEntry entry : request.entries()) {
+      if (entry.index() <= log.snapshotIndex()) {
+        continue; // already in the snapshot
+      }
       if (entry.index() <= log.lastIndex()) {
         if (log.termAt(entry.index()) == entry.term()) {
           continue;
@@ -359,8 +418,53 @@ public final class RaftNode {
       commitIndex = newCommit;
       applyCommitted(out);
     }
+    // Everything up to the snapshot matches too (see rule 2 above).
+    long matched = Math.max(lastVerifiedIndex, log.snapshotIndex());
+    out.messages.add(new Send(from, new AppendEntriesReply(currentTerm, true, matched, 0, 0)));
+  }
+
+  // ---- Snapshots, follower side (section 7, Figure 13) ----------------------------------------
+
+  private void handleInstallSnapshot(int from, InstallSnapshot request, long now, Outbox out) {
+    // Fig. 13, receiver rule 1: reply immediately if term < currentTerm.
+    if (request.term() < currentTerm || role == Role.LEADER) {
+      out.messages.add(new Send(from, new InstallSnapshotReply(currentTerm, 0)));
+      return;
+    }
+    // As for AppendEntries: this is the leader of our term.
+    role = Role.FOLLOWER;
+    leaderId = request.leaderId();
+    resetElectionTimer(now);
+
+    // Rules 2 to 5 (chunks) do not apply: the snapshot arrives whole. If we have already
+    // committed everything it covers, we have those entries (or a newer snapshot): ignore it.
+    if (request.lastIncludedIndex() > commitIndex) {
+      installSnapshot(
+          new Snapshot(request.lastIncludedIndex(), request.lastIncludedTerm(), request.data()));
+    }
     out.messages.add(
-        new Send(from, new AppendEntriesReply(currentTerm, true, lastVerifiedIndex, 0, 0)));
+        new Send(from, new InstallSnapshotReply(currentTerm, request.lastIncludedIndex())));
+  }
+
+  private void installSnapshot(Snapshot received) {
+    long index = received.lastIncludedIndex();
+    // Rule 6: if an existing entry has the same index and term as the snapshot's last included
+    // entry, keep the entries that follow it. Rule 7: otherwise discard the entire log.
+    boolean keepLaterEntries =
+        index <= log.lastIndex() && log.termAt(index) == received.lastIncludedTerm();
+    if (!keepLaterEntries && log.lastIndex() > index) {
+      // Truncate before saving the snapshot, so FileStorage writes both in one step (ADR 0010).
+      log.truncateFrom(index + 1);
+      storage.truncateLog(index + 1);
+    }
+    log.compactUpTo(index, received.lastIncludedTerm());
+    storage.saveSnapshot(received);
+    // Rule 8: reset the state machine using the snapshot's contents.
+    stateMachine.restoreSnapshot(received.data());
+    snapshot = received;
+    commitIndex = index;
+    lastApplied = index;
+    snapshotsInstalled++;
   }
 
   // ---- Applying committed entries -------------------------------------------------------------
@@ -373,6 +477,25 @@ public final class RaftNode {
       String result = stateMachine.apply(entry);
       out.applied.add(new Applied(entry, result));
     }
+    maybeTakeSnapshot();
+  }
+
+  /**
+   * Section 7: "Each server takes snapshots independently, covering just the committed entries in
+   * its log." Here: every {@code snapshotEveryEntries} applied entries (ADR 0010). The entries it
+   * covers leave the log, in memory and on disk.
+   */
+  private void maybeTakeSnapshot() {
+    long every = config.snapshotEveryEntries();
+    if (every == 0 || lastApplied - log.snapshotIndex() < every) {
+      return;
+    }
+    Snapshot taken =
+        new Snapshot(lastApplied, log.termAt(lastApplied), stateMachine.takeSnapshot());
+    log.compactUpTo(taken.lastIncludedIndex(), taken.lastIncludedTerm());
+    storage.saveSnapshot(taken);
+    snapshot = taken;
+    snapshotsTaken++;
   }
 
   // ---- Helpers --------------------------------------------------------------------------------
@@ -441,6 +564,21 @@ public final class RaftNode {
 
   public long lastApplied() {
     return lastApplied;
+  }
+
+  /** The latest snapshot (taken or installed), or null if there is none. */
+  public Snapshot snapshot() {
+    return snapshot;
+  }
+
+  /** How many snapshots this server object took itself (for tests). */
+  public long snapshotsTaken() {
+    return snapshotsTaken;
+  }
+
+  /** How many snapshots this server object installed from a leader (for tests). */
+  public long snapshotsInstalled() {
+    return snapshotsInstalled;
   }
 
   /** The log, for reading. Only this class changes it. */

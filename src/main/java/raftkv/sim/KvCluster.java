@@ -31,25 +31,28 @@ public final class KvCluster {
    *
    * @param raft bugs in the Raft core
    * @param detectDuplicates false switches off the session table's duplicate detection
+   * @param sessionsInSnapshot false leaves the session table out of snapshots
    */
-  public record Bugs(EnumSet<Mutation> raft, boolean detectDuplicates) {
+  public record Bugs(EnumSet<Mutation> raft, boolean detectDuplicates, boolean sessionsInSnapshot) {
     public static Bugs none() {
-      return new Bugs(EnumSet.noneOf(Mutation.class), true);
+      return new Bugs(EnumSet.noneOf(Mutation.class), true, true);
     }
 
     /** Only Raft mutations. */
     public static Bugs raft(Mutation mutation) {
-      return new Bugs(EnumSet.of(mutation), true);
+      return new Bugs(EnumSet.of(mutation), true, true);
     }
 
     /**
      * The bugs for a mutation name used on the command line: {@code none}, {@code no-dedup}, {@code
-     * local-reads}, {@code commit-old-terms} or {@code forget-vote}.
+     * snapshot-without-sessions}, {@code local-reads}, {@code commit-old-terms} or {@code
+     * forget-vote}.
      */
     public static Bugs named(String name) {
       return switch (name) {
         case "none" -> none();
         case "no-dedup" -> noDuplicateDetection();
+        case "snapshot-without-sessions" -> new Bugs(EnumSet.noneOf(Mutation.class), true, false);
         case "local-reads" -> raft(Mutation.SERVE_READS_LOCALLY);
         case "commit-old-terms" -> raft(Mutation.COMMIT_ENTRIES_FROM_PREVIOUS_TERMS);
         case "forget-vote" -> raft(Mutation.SKIP_PERSISTING_VOTED_FOR);
@@ -59,12 +62,13 @@ public final class KvCluster {
 
     /** The state machine forgets client sessions and applies every copy of a request. */
     public static Bugs noDuplicateDetection() {
-      return new Bugs(EnumSet.noneOf(Mutation.class), false);
+      return new Bugs(EnumSet.noneOf(Mutation.class), false, true);
     }
   }
 
   private final Simulator sim;
   private final Bugs bugs;
+  private final long snapshotEvery;
   private final List<Integer> serverIds = new ArrayList<>();
   private final List<Integer> clientIds = new ArrayList<>();
   private final TreeMap<Integer, SimStorage> storages = new TreeMap<>();
@@ -79,8 +83,24 @@ public final class KvCluster {
       Trace trace,
       SimKvClient.Settings clientSettings,
       Bugs bugs) {
+    this(seed, servers, clients, network, trace, clientSettings, bugs, 0);
+  }
+
+  /**
+   * @param snapshotEvery each server takes a snapshot every this many applied entries (0 = never)
+   */
+  public KvCluster(
+      long seed,
+      int servers,
+      int clients,
+      NetworkConfig network,
+      Trace trace,
+      SimKvClient.Settings clientSettings,
+      Bugs bugs,
+      long snapshotEvery) {
     this.sim = new Simulator(seed, network, trace, TICK_MILLIS);
     this.bugs = bugs;
+    this.snapshotEvery = snapshotEvery;
     for (int id = 0; id < servers; id++) {
       serverIds.add(id);
       storages.put(id, new SimStorage());
@@ -100,13 +120,16 @@ public final class KvCluster {
 
   private Node newServer(int id) {
     storages.get(id).crash(); // a (re)start: unsynced writes are lost
-    RaftConfig config = RaftConfig.withDefaults(id, serverIds).withMutations(bugs.raft());
+    RaftConfig config =
+        RaftConfig.withDefaults(id, serverIds)
+            .withMutations(bugs.raft())
+            .withSnapshotEvery(snapshotEvery);
     KvServer server =
         new KvServer(
             config,
             storages.get(id),
             sim.random(),
-            new KvStateMachine(bugs.detectDuplicates()),
+            new KvStateMachine(bugs.detectDuplicates(), bugs.sessionsInSnapshot()),
             applied -> reportApplied(id, applied),
             sim.now());
     return new KvSimNode(server);
@@ -116,6 +139,11 @@ public final class KvCluster {
     for (ApplyListener listener : applyListeners) {
       listener.onApply(id, applied);
     }
+  }
+
+  /** The storage of server {@code id} (it outlives the server's crashes). */
+  public SimStorage storage(int id) {
+    return storages.get(id);
   }
 
   public void addApplyListener(ApplyListener listener) {

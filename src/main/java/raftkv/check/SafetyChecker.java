@@ -24,6 +24,11 @@ import raftkv.sim.StepListener;
  * runner do. It only reads the servers' state, never changes the run. To stay fast it checks only
  * what changed in each step: each log reports the lowest index that changed, and the checker
  * remembers what it saw last time for every server.
+ *
+ * <p>Snapshots (section 7): entries up to a server's snapshot index are no longer in its log. The
+ * checker treats them as present when that snapshot's last entry (index, term) is the committed
+ * one, which it checks every time a server's snapshot changes ({@link #snapshotIsCommitted}). Every
+ * earlier entry in the snapshot then matches the committed log by Log Matching.
  */
 public final class SafetyChecker implements StepListener, ApplyListener {
 
@@ -79,6 +84,7 @@ public final class SafetyChecker implements StepListener, ApplyListener {
         before = null; // the server restarted: a new object with no volatile state
       }
       long changedFrom = raft.log().takeLowestChangedIndex();
+      snapshotIsCommitted(raft);
       leaderAppendOnly(raft, before, changedFrom);
       logMatching(raft, changedFrom);
       recordCommitted(raft, before);
@@ -155,7 +161,8 @@ public final class SafetyChecker implements StepListener, ApplyListener {
       return;
     }
     RaftLog log = raft.log();
-    for (long index = changedFrom; index <= log.lastIndex(); index++) {
+    long from = Math.max(changedFrom, log.snapshotIndex() + 1);
+    for (long index = from; index <= log.lastIndex(); index++) {
       LogEntry entry = log.entryAt(index);
       EntryFacts facts = new EntryFacts(entry.command(), log.termAt(index - 1));
       EntryFacts seen =
@@ -183,7 +190,9 @@ public final class SafetyChecker implements StepListener, ApplyListener {
    */
   private void recordCommitted(RaftNode raft, LastSeen before) {
     long previousCommit = before == null ? 0 : before.commitIndex();
-    for (long index = previousCommit + 1; index <= raft.commitIndex(); index++) {
+    // Entries inside the snapshot are checked through the snapshot (snapshotIsCommitted).
+    long from = Math.max(previousCommit, raft.log().snapshotIndex()) + 1;
+    for (long index = from; index <= raft.commitIndex(); index++) {
       LogEntry entry = raft.log().entryAt(index);
       Committed earlier = committed.get(index);
       if (earlier == null) {
@@ -237,6 +246,9 @@ public final class SafetyChecker implements StepListener, ApplyListener {
 
   private void requireInLog(RaftNode leader, long index, LogEntry entry) {
     RaftLog log = leader.log();
+    if (index <= log.snapshotIndex()) {
+      return; // in the leader's snapshot, which snapshotIsCommitted has checked
+    }
     if (index > log.lastIndex() || !log.entryAt(index).equals(entry)) {
       fail(
           "Leader Completeness",
@@ -246,6 +258,43 @@ public final class SafetyChecker implements StepListener, ApplyListener {
               + leader.currentTerm()
               + " lacks committed entry "
               + entry);
+    }
+  }
+
+  /**
+   * A snapshot may only cover committed entries: its last entry (index, term) must be the entry
+   * committed at that index, and the server must have committed that far. Checked whenever the
+   * server's snapshot index is new to the checker.
+   */
+  private void snapshotIsCommitted(RaftNode raft) {
+    RaftLog log = raft.log();
+    long index = log.snapshotIndex();
+    if (index == 0) {
+      return;
+    }
+    if (index > raft.commitIndex()) {
+      fail(
+          "State Machine Safety",
+          "server "
+              + raft.id()
+              + " has a snapshot up to "
+              + index
+              + " beyond its commit index "
+              + raft.commitIndex());
+    }
+    Committed known = committed.get(index);
+    if (known != null && known.entry().term() != log.snapshotTerm()) {
+      fail(
+          "State Machine Safety",
+          "server "
+              + raft.id()
+              + " has a snapshot ending at (index "
+              + index
+              + ", term "
+              + log.snapshotTerm()
+              + ") but "
+              + known.entry()
+              + " was committed there");
     }
   }
 

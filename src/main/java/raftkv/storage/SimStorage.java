@@ -3,6 +3,7 @@ package raftkv.storage;
 import java.util.ArrayList;
 import java.util.List;
 import raftkv.core.LogEntry;
+import raftkv.core.Snapshot;
 
 /**
  * Storage for simulated servers. It lives outside the server object, so it survives the server's
@@ -25,7 +26,7 @@ public final class SimStorage implements Storage {
     }
   }
 
-  private sealed interface Write permits TermAndVote, Append, Truncate {}
+  private sealed interface Write permits TermAndVote, Append, Truncate, SaveSnapshot {}
 
   private record TermAndVote(long term, Integer votedFor) implements Write {}
 
@@ -33,10 +34,13 @@ public final class SimStorage implements Storage {
 
   private record Truncate(long fromIndex) implements Write {}
 
+  private record SaveSnapshot(Snapshot snapshot) implements Write {}
+
   // What is on "disk".
   private long currentTerm = 0;
   private Integer votedFor = null;
-  private final ArrayList<LogEntry> log = new ArrayList<>();
+  private Snapshot snapshot = null;
+  private final ArrayList<LogEntry> log = new ArrayList<>(); // the entries after the snapshot
 
   // Written but not yet synced.
   private final List<Write> pending = new ArrayList<>();
@@ -56,6 +60,16 @@ public final class SimStorage implements Storage {
   @Override
   public List<LogEntry> loadLog() {
     return new ArrayList<>(log);
+  }
+
+  @Override
+  public Snapshot loadSnapshot() {
+    return snapshot;
+  }
+
+  @Override
+  public void saveSnapshot(Snapshot snapshot) {
+    pending.add(new SaveSnapshot(snapshot));
   }
 
   @Override
@@ -104,6 +118,11 @@ public final class SimStorage implements Storage {
     return syncCount;
   }
 
+  /** How many log entries are stored after the snapshot (for the log-size tests). */
+  public int storedEntries() {
+    return log.size();
+  }
+
   /** True if there are writes that a crash would lose (for tests). */
   public boolean hasUnsyncedWrites() {
     return !pending.isEmpty();
@@ -117,7 +136,7 @@ public final class SimStorage implements Storage {
       }
       case Append append -> {
         for (LogEntry entry : append.entries()) {
-          if (entry.index() != log.size() + 1) {
+          if (entry.index() != lastIndex() + 1) {
             throw new IllegalArgumentException(
                 "entry " + entry.index() + " is not next in the log");
           }
@@ -125,10 +144,19 @@ public final class SimStorage implements Storage {
         }
       }
       case Truncate truncate -> {
-        while (log.size() >= truncate.fromIndex()) {
-          log.remove(log.size() - 1);
+        while (!log.isEmpty() && log.getLast().index() >= truncate.fromIndex()) {
+          log.removeLast();
         }
       }
+      case SaveSnapshot save -> {
+        snapshot = save.snapshot();
+        log.removeIf(entry -> entry.index() <= save.snapshot().lastIncludedIndex());
+      }
     }
+  }
+
+  private long lastIndex() {
+    long base = snapshot == null ? 0 : snapshot.lastIncludedIndex();
+    return base + log.size();
   }
 }

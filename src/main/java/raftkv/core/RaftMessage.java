@@ -6,6 +6,11 @@ package raftkv.core;
  * contains a term greater than currentTerm, adopt that term and become a follower.
  */
 public sealed interface RaftMessage
-    permits RequestVote, RequestVoteReply, AppendEntries, AppendEntriesReply {
+    permits RequestVote,
+        RequestVoteReply,
+        AppendEntries,
+        AppendEntriesReply,
+        InstallSnapshot,
+        InstallSnapshotReply {
   long term();
 }

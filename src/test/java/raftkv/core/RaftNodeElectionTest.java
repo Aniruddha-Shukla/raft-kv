@@ -24,6 +24,14 @@ class RaftNodeElectionTest {
     public String apply(LogEntry entry) {
       return null;
     }
+
+    @Override
+    public String takeSnapshot() {
+      return "";
+    }
+
+    @Override
+    public void restoreSnapshot(String data) {}
   }
 
   private RaftNode node(int id) {
