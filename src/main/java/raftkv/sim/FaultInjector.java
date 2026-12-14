@@ -126,6 +126,7 @@ public final class FaultInjector {
         () -> {
           if (generation == partitionGeneration) { // a newer partition replaced this one
             sim.network().heal();
+            sim.note("heal");
           }
         });
   }
@@ -143,6 +144,7 @@ public final class FaultInjector {
   private void healEverything() {
     partitionGeneration++;
     sim.network().heal();
+    sim.note("heal");
     for (int id : crashable) {
       sim.restart(id);
     }

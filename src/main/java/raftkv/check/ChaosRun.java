@@ -13,6 +13,7 @@ import raftkv.sim.SimRandom;
 import raftkv.sim.Simulator;
 import raftkv.sim.StepListener;
 import raftkv.sim.Trace;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * One chaos run of the key-value store for one seed: a randomly shaped cluster and workload, a
@@ -74,7 +75,10 @@ public final class ChaosRun {
     }
   }
 
-  /** What a simulation produced, before the history is checked. */
+  /**
+   * What a simulation produced, before the history is checked. {@code endMillis} is the simulated
+   * time the run stopped: the planned end, or earlier when an invariant was violated.
+   */
   public record Simulation(
       long seed,
       Scenario scenario,
@@ -85,7 +89,8 @@ public final class ChaosRun {
       int partitions,
       long clientRetries,
       long steps,
-      SnapshotWatcher snapshots) {}
+      SnapshotWatcher snapshots,
+      long endMillis) {}
 
   /**
    * The verdict on one seed.
@@ -128,7 +133,33 @@ public final class ChaosRun {
 
   /** Simulates and checks one seed. */
   public static Outcome run(long seed, KvCluster.Bugs bugs, Trace trace) {
-    return check(simulate(seed, bugs, trace));
+    Simulation simulation = simulate(seed, bugs, trace);
+    Outcome outcome = check(simulation);
+    recordVerdict(
+        trace,
+        simulation.endMillis(),
+        outcome.failureKind(),
+        outcome.failure() != null
+            ? outcome.failure()
+            : "every invariant held and the history of "
+                + outcome.operations()
+                + " operations is linearizable");
+    return outcome;
+  }
+
+  /**
+   * Writes the checkers' verdict as the trace's last line ({@code "e":"check"}), so a replayed
+   * trace says how the run ended: {@code OK}, or the kind of failure and what it was. Also used by
+   * {@code raftkv.chaos.DemoTraces} for the visualizer's scripted traces.
+   */
+  public static void recordVerdict(Trace trace, long atMillis, FailureKind kind, String detail) {
+    if (!trace.isEnabled()) {
+      return;
+    }
+    ObjectNode event = trace.newEvent(atMillis, "check");
+    event.put("verdict", kind == FailureKind.NONE ? "OK" : kind.name());
+    event.put("detail", detail);
+    trace.write(event);
   }
 
   /** Draws the scenario for a seed. Uses its own RNG so the scenario does not shift the run. */
@@ -209,7 +240,8 @@ public final class ChaosRun {
         faults.partitions(),
         retries,
         cluster.sim().steps(),
-        snapshots);
+        snapshots,
+        cluster.sim().now());
   }
 
   /**
