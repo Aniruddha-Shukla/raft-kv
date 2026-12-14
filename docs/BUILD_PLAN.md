@@ -4,8 +4,8 @@ One phase per branch (`phase-N`). A phase is done only when **every** acceptance
 passes, the "every phase" checklist is complete, and the result is recorded in
 `docs/BUILD_LOG.md`. The prompt to start each phase is in `docs/PHASE_PROMPTS.md`.
 
-**Current phase: all phases (0-9) done.** Next: make the repository public and switch on
-GitHub Pages (see the Phase 9 entry in BUILD_LOG.md).
+**Current phase: all phases (0-9) done.** The repository is public and the visualizer is live
+at https://aniruddha-shukla.github.io/raft-kv/.
 
 Expected effort: about 4 to 6 weeks part-time. Phases 2, 3 and 6 are the hardest; budget
 extra time for them.
