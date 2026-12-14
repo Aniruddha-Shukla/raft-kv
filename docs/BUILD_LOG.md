@@ -297,3 +297,50 @@ V's second), and two leaders in one term can overwrite each other's committed en
    "fsync every 10 ms in the background" break?
 3. How does recovery tell a torn last write from real corruption, and why treat them
    differently?
+
+## 2026-12-14: Phase 5, key-value service and clients
+
+**What changed**
+- `raftkv.kv`: `Op`, `KvCommand(clientId, sequence, op, key, value)`, `KvCodec` (JSON with
+  Jackson), `KvStateMachine` (get, put, delete, append; per-client sessions with the last
+  sequence and result, ADR 0007), `ClientRequest`, `ClientReply` (ok, value, leader hint),
+  `Envelope`, `KvServer` (a `RaftNode` plus the client protocol; every request, reads too,
+  goes through the log, ADR 0008), `History` (every operation's invoke and return, with a
+  total order of events for the Phase 6 checker).
+- `raftkv.sim`: `RaftHost` (what the safety checker needs from a simulated server, so it
+  checks plain Raft and KV clusters alike), `KvSimNode`, `SimKvClient` (one request
+  outstanding; follows leader hints; times out and retries the same sequence on the next
+  server; writes `invoke` and `return` events into the trace), `KvCluster`.
+- `SafetyChecker.attachTo(KvCluster)`.
+- `DeterminismRulesTest`: empty packages are no longer allowed, now that every package has
+  classes.
+- ADR 0007 (client sessions and duplicate detection), ADR 0008 (reads through the log,
+  ReadIndex as a later option).
+
+**How it was verified** (`./gradlew build`: BUILD SUCCESSFUL, 73 tests, 0 failures)
+- Check 1: `KvClusterTest.anAppendIsNeverAppliedTwiceDespiteDuplicationRetriesAndCrashes`:
+  300 seeds, 3 servers and 3 clients appending to one key, 10% loss, 20% duplication, 5%
+  reordering, aggressive crashes and partitions for 8 s. In every seed the final value has
+  no repeated token and contains every append that returned OK. Totals: 39,540 appends
+  completed, 31,178 client retries, 16,931 duplicate entries skipped by the leader's state
+  machine. All Raft invariants held at every step.
+- Mutation: the same check with duplicate detection off finds a double append in seed 1.
+- `KvStateMachineTest` (5): the operations; a retry returns the saved result and is not
+  applied again (a retried `get` returns what it saw the first time); an older sequence is
+  ignored; sessions are per client; without detection a retry applies twice.
+- Check 2: `clientsMakeProgressWheneverAMajorityIsConnected`: 100 seeds, 5 servers and 3
+  clients; with {3, 4} cut off every client completes operations within 5 s; then with two
+  servers crashed (including the leader) every client completes operations within 5 s.
+- Check 3: `theHistoryIsWrittenToTheTrace`: the number of `invoke` and `return` lines in the
+  trace equals the history's operations and completions.
+
+**Open issues**
+- Sessions never expire (ADR 0007); fine for a fixed set of clients.
+- Reads cost a log entry (ADR 0008); ReadIndex is the later optimization.
+
+**Interview questions**
+1. What goes wrong without client sequence numbers? Give a concrete schedule where an append
+   is applied twice, and one where a retried put overwrites a newer put.
+2. Why must duplicate detection live in the replicated state machine and not in the leader's
+   memory?
+3. Why is a read through the log linearizable, and why is a local read on the leader not?
