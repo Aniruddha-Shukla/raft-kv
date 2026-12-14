@@ -18,15 +18,23 @@ class RaftNodeElectionTest {
 
   private final MemoryStorage storage = new MemoryStorage();
 
+  /** These tests never commit anything, so the state machine is never called. */
+  static final class NoOpMachine implements StateMachine {
+    @Override
+    public String apply(LogEntry entry) {
+      return null;
+    }
+  }
+
   private RaftNode node(int id) {
-    return new RaftNode(RaftConfig.withDefaults(id, CLUSTER), storage, MIN, 0);
+    return new RaftNode(RaftConfig.withDefaults(id, CLUSTER), storage, MIN, new NoOpMachine(), 0);
   }
 
   @Test
   void followerStartsElectionWhenTimeoutElapses() {
     RaftNode n = node(0);
-    assertThat(n.onTick(149)).isEmpty();
-    List<Send> out = n.onTick(150);
+    assertThat(n.onTick(149).messages()).isEmpty();
+    List<Send> out = n.onTick(150).messages();
     assertThat(n.role()).isEqualTo(Role.CANDIDATE);
     assertThat(n.currentTerm()).isEqualTo(1);
     assertThat(n.votedFor()).isEqualTo(0);
@@ -41,7 +49,7 @@ class RaftNodeElectionTest {
   void candidateWithMajorityBecomesLeaderAndSendsHeartbeats() {
     RaftNode n = node(0);
     n.onTick(150);
-    List<Send> out = n.onMessage(1, new RequestVoteReply(1, true), 160);
+    List<Send> out = n.onMessage(1, new RequestVoteReply(1, true), 160).messages();
     assertThat(n.role()).isEqualTo(Role.LEADER);
     assertThat(n.leaderId()).isEqualTo(0);
     assertThat(out).hasSize(2).allMatch(s -> s.message() instanceof AppendEntries);
@@ -49,7 +57,9 @@ class RaftNodeElectionTest {
 
   @Test
   void votesAreCountedOncePerServer() {
-    RaftNode n = new RaftNode(RaftConfig.withDefaults(0, List.of(0, 1, 2, 3, 4)), storage, MIN, 0);
+    RaftNode n =
+        new RaftNode(
+            RaftConfig.withDefaults(0, List.of(0, 1, 2, 3, 4)), storage, MIN, new NoOpMachine(), 0);
     n.onTick(150);
     n.onMessage(1, new RequestVoteReply(1, true), 160);
     n.onMessage(1, new RequestVoteReply(1, true), 161); // duplicated reply
@@ -62,12 +72,12 @@ class RaftNodeElectionTest {
   void grantsAtMostOneVotePerTerm() {
     // Fig. 2, RequestVote receiver rule 2.
     RaftNode n = node(0);
-    assertThat(n.onMessage(1, new RequestVote(1, 1, 0, 0), 10))
+    assertThat(n.onMessage(1, new RequestVote(1, 1, 0, 0), 10).messages())
         .containsExactly(new Send(1, new RequestVoteReply(1, true)));
-    assertThat(n.onMessage(2, new RequestVote(1, 2, 0, 0), 11))
+    assertThat(n.onMessage(2, new RequestVote(1, 2, 0, 0), 11).messages())
         .containsExactly(new Send(2, new RequestVoteReply(1, false)));
     // Asking again for the same candidate is fine (the first reply may have been lost).
-    assertThat(n.onMessage(1, new RequestVote(1, 1, 0, 0), 12))
+    assertThat(n.onMessage(1, new RequestVote(1, 1, 0, 0), 12).messages())
         .containsExactly(new Send(1, new RequestVoteReply(1, true)));
   }
 
@@ -76,7 +86,7 @@ class RaftNodeElectionTest {
     // Fig. 2, RequestVote receiver rule 1.
     storage.saveTermAndVote(5, null);
     RaftNode n = node(0);
-    assertThat(n.onMessage(1, new RequestVote(4, 1, 0, 0), 10))
+    assertThat(n.onMessage(1, new RequestVote(4, 1, 0, 0), 10).messages())
         .containsExactly(new Send(1, new RequestVoteReply(5, false)));
   }
 
@@ -87,7 +97,7 @@ class RaftNodeElectionTest {
     n.onTick(150);
     n.onMessage(1, new RequestVoteReply(1, true), 160);
     assertThat(n.role()).isEqualTo(Role.LEADER);
-    n.onMessage(2, new AppendEntriesReply(7, false), 170);
+    n.onMessage(2, new AppendEntriesReply(7, false, 0, 0, 0), 170);
     assertThat(n.role()).isEqualTo(Role.FOLLOWER);
     assertThat(n.currentTerm()).isEqualTo(7);
     assertThat(n.votedFor()).isNull();
@@ -110,7 +120,7 @@ class RaftNodeElectionTest {
     RaftNode n = node(0);
     for (long t = 100; t <= 1_000; t += 100) {
       n.onMessage(1, new AppendEntries(1, 1, 0, 0, List.of(), 0), t);
-      assertThat(n.onTick(t + 50)).isEmpty();
+      assertThat(n.onTick(t + 50).messages()).isEmpty();
     }
     assertThat(n.role()).isEqualTo(Role.FOLLOWER);
   }
@@ -123,7 +133,7 @@ class RaftNodeElectionTest {
     RaftNode after = node(0); // same storage, fresh object: a restart
     assertThat(after.currentTerm()).isEqualTo(3);
     assertThat(after.votedFor()).isEqualTo(1);
-    assertThat(after.onMessage(2, new RequestVote(3, 2, 0, 0), 20))
+    assertThat(after.onMessage(2, new RequestVote(3, 2, 0, 0), 20).messages())
         .containsExactly(new Send(2, new RequestVoteReply(3, false)));
   }
 }
