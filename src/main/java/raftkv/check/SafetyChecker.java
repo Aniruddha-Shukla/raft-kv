@@ -10,8 +10,9 @@ import raftkv.core.RaftLog;
 import raftkv.core.RaftNode;
 import raftkv.core.Role;
 import raftkv.sim.ApplyListener;
+import raftkv.sim.KvCluster;
 import raftkv.sim.RaftCluster;
-import raftkv.sim.RaftSimNode;
+import raftkv.sim.RaftHost;
 import raftkv.sim.Simulator;
 import raftkv.sim.StepListener;
 
@@ -49,12 +50,19 @@ public final class SafetyChecker implements StepListener, ApplyListener {
     return this;
   }
 
+  /** Registers this checker on a key-value cluster's simulator and for its applied entries. */
+  public SafetyChecker attachTo(KvCluster cluster) {
+    cluster.sim().addStepListener(this);
+    cluster.addApplyListener(this);
+    return this;
+  }
+
   @Override
   public void afterStep(Simulator sim) {
     List<RaftNode> running = new ArrayList<>();
     for (int id : sim.nodeIds()) {
-      if (sim.node(id) instanceof RaftSimNode node) {
-        running.add(node.raft());
+      if (sim.node(id) instanceof RaftHost host) {
+        running.add(host.raft());
       }
     }
     check(running, sim.now());

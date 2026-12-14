@@ -30,7 +30,7 @@ public class DeterminismRulesTest {
    * match no classes. Set to false as soon as every package has code, so that renaming a package
    * can never make these rules silently check nothing.
    */
-  static final boolean ALLOW_EMPTY_PACKAGES = true;
+  static final boolean ALLOW_EMPTY_PACKAGES = false;
 
   /** The packages that must be deterministic. Threads are allowed only in net and bench. */
   static final String[] DETERMINISTIC_PACKAGES = {

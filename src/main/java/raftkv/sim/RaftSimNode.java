@@ -18,7 +18,7 @@ import raftkv.core.Send;
  * <p>Created by {@link RaftCluster}. The safety checkers reach the Raft state through {@link
  * #raft()}.
  */
-public final class RaftSimNode implements Node {
+public final class RaftSimNode implements Node, RaftHost {
 
   /** What the trace and the visualizer show about a server. */
   public record State(
@@ -38,6 +38,7 @@ public final class RaftSimNode implements Node {
     this.applyListener = applyListener;
   }
 
+  @Override
   public RaftNode raft() {
     return raft;
   }
@@ -77,6 +78,11 @@ public final class RaftSimNode implements Node {
 
   @Override
   public Object traceState() {
+    return stateOf(raft);
+  }
+
+  /** The trace summary of a Raft server (also used by {@link KvSimNode}). */
+  static State stateOf(RaftNode raft) {
     return new State(
         raft.role(),
         raft.currentTerm(),
