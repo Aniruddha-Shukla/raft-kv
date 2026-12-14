@@ -37,6 +37,26 @@ public final class KvCluster {
       return new Bugs(EnumSet.noneOf(Mutation.class), true);
     }
 
+    /** Only Raft mutations. */
+    public static Bugs raft(Mutation mutation) {
+      return new Bugs(EnumSet.of(mutation), true);
+    }
+
+    /**
+     * The bugs for a mutation name used on the command line: {@code none}, {@code no-dedup}, {@code
+     * local-reads}, {@code commit-old-terms} or {@code forget-vote}.
+     */
+    public static Bugs named(String name) {
+      return switch (name) {
+        case "none" -> none();
+        case "no-dedup" -> noDuplicateDetection();
+        case "local-reads" -> raft(Mutation.SERVE_READS_LOCALLY);
+        case "commit-old-terms" -> raft(Mutation.COMMIT_ENTRIES_FROM_PREVIOUS_TERMS);
+        case "forget-vote" -> raft(Mutation.SKIP_PERSISTING_VOTED_FOR);
+        default -> throw new IllegalArgumentException("unknown mutation: " + name);
+      };
+    }
+
     /** The state machine forgets client sessions and applies every copy of a request. */
     public static Bugs noDuplicateDetection() {
       return new Bugs(EnumSet.noneOf(Mutation.class), false);

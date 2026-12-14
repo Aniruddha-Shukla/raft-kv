@@ -5,12 +5,14 @@ import java.util.List;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import raftkv.core.Applied;
+import raftkv.core.Mutation;
 import raftkv.core.Output;
 import raftkv.core.ProposeResult;
 import raftkv.core.RaftConfig;
 import raftkv.core.RaftMessage;
 import raftkv.core.RaftNode;
 import raftkv.core.RandomSource;
+import raftkv.core.Role;
 import raftkv.core.Send;
 import raftkv.storage.Storage;
 
@@ -35,6 +37,7 @@ public final class KvServer {
   private final KvStateMachine stateMachine;
   private final Consumer<Applied> appliedObserver;
   private final TreeMap<String, Waiting> waiting = new TreeMap<>();
+  private final boolean serveReadsLocally; // a deliberate bug for the mutation tests only
 
   /**
    * @param appliedObserver told about every applied entry (the simulator's safety checker uses it);
@@ -50,6 +53,7 @@ public final class KvServer {
     this.stateMachine = stateMachine;
     this.appliedObserver = appliedObserver;
     this.raft = new RaftNode(config, storage, random, stateMachine, now);
+    this.serveReadsLocally = config.has(Mutation.SERVE_READS_LOCALLY);
   }
 
   /** Handles a Raft message from another server or a request from a client. */
@@ -68,6 +72,15 @@ public final class KvServer {
 
   private List<Envelope> handleClientRequest(int clientNode, ClientRequest request, long now) {
     KvCommand command = request.command();
+    if (serveReadsLocally && command.op() == Op.GET && raft.role() == Role.LEADER) {
+      // The bug: this server may no longer be leader, or may not have applied every committed
+      // write yet. The correct path below puts the read in the log (ADR 0008).
+      String value = stateMachine.get(command.key());
+      return List.of(
+          new Envelope(
+              clientNode,
+              new ClientReply(command.clientId(), command.sequence(), true, value, null)));
+    }
     ProposeResult result = raft.propose(KvCodec.encode(command), now);
     if (!result.accepted()) {
       ClientReply notLeader =
