@@ -1,0 +1,109 @@
+{
+  "benchmark" : "load",
+  "date" : "2026-12-14",
+  "machine" : {
+    "cpu" : "Apple M1",
+    "cpus" : 8,
+    "os" : "Mac OS X 27.2.1",
+    "arch" : "aarch64",
+    "java" : "25.0.1"
+  },
+  "nodes" : 5,
+  "clients" : 16,
+  "warmup_seconds" : 5,
+  "measured_seconds" : 30,
+  "repetitions" : 3,
+  "reported_run" : 2,
+  "reported_as" : "the run with the median throughput; every run is under \"runs\"",
+  "operations" : 10839,
+  "throughput_ops_per_sec" : 361,
+  "latency_ms" : {
+    "p50" : 44.42,
+    "p90" : 58.66,
+    "p99" : 74.18,
+    "p99_9" : 97.66,
+    "max" : 107.84,
+    "mean" : 44.26
+  },
+  "errors" : 0,
+  "client_retries" : 13,
+  "client_retries_by_reason" : {
+    "not_leader_redirect" : 13,
+    "no_reply_within_1s" : 0,
+    "connection_error" : 0
+  },
+  "longest_benchmark_pause_ms" : 112,
+  "runs" : [ {
+    "operations" : 10656,
+    "throughput_ops_per_sec" : 355,
+    "latency_ms" : {
+      "p50" : 42.27,
+      "p90" : 57.38,
+      "p99" : 80.77,
+      "p99_9" : 685.06,
+      "max" : 998.91,
+      "mean" : 44.84
+    },
+    "errors" : 0,
+    "client_retries" : 42,
+    "client_retries_by_reason" : {
+      "not_leader_redirect" : 42,
+      "no_reply_within_1s" : 0,
+      "connection_error" : 0
+    },
+    "longest_benchmark_pause_ms" : 368,
+    "run" : 1
+  }, {
+    "operations" : 10839,
+    "throughput_ops_per_sec" : 361,
+    "latency_ms" : {
+      "p50" : 44.42,
+      "p90" : 58.66,
+      "p99" : 74.18,
+      "p99_9" : 97.66,
+      "max" : 107.84,
+      "mean" : 44.26
+    },
+    "errors" : 0,
+    "client_retries" : 13,
+    "client_retries_by_reason" : {
+      "not_leader_redirect" : 13,
+      "no_reply_within_1s" : 0,
+      "connection_error" : 0
+    },
+    "longest_benchmark_pause_ms" : 112,
+    "run" : 2
+  }, {
+    "operations" : 11230,
+    "throughput_ops_per_sec" : 374,
+    "latency_ms" : {
+      "p50" : 42.78,
+      "p90" : 56.74,
+      "p99" : 72.13,
+      "p99_9" : 82.5,
+      "max" : 87.87,
+      "mean" : 42.75
+    },
+    "errors" : 0,
+    "client_retries" : 13,
+    "client_retries_by_reason" : {
+      "not_leader_redirect" : 13,
+      "no_reply_within_1s" : 0,
+      "connection_error" : 0
+    },
+    "longest_benchmark_pause_ms" : 111,
+    "run" : 3
+  } ],
+  "workload" : "50% GET / 50% PUT, 1000 keys chosen uniformly, 32-byte values; every request (reads too) goes through the log",
+  "settings" : {
+    "fsync" : "FileChannel.force(false) once per batch of up to 256 inputs, before any reply (group commit)",
+    "max_batch" : 256,
+    "median_fsync_ms_on_this_disk" : 3.88,
+    "snapshot_every_entries" : 10000,
+    "election_timeout_ms" : "150-300",
+    "heartbeat_ms" : 50,
+    "tick_ms" : 10,
+    "node_heap" : "-Xmx256m",
+    "network" : "localhost TCP, all nodes and clients on one machine"
+  }
+}

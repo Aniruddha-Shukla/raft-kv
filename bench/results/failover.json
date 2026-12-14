@@ -1,0 +1,232 @@
+{
+  "benchmark" : "failover",
+  "date" : "2026-12-14",
+  "machine" : {
+    "cpu" : "Apple M1",
+    "cpus" : 8,
+    "os" : "Mac OS X 27.2.1",
+    "arch" : "aarch64",
+    "java" : "25.0.1"
+  },
+  "nodes" : 3,
+  "kills" : 25,
+  "stall_ms" : {
+    "median" : 224.9,
+    "p95" : 300.7,
+    "min" : 173.0,
+    "max" : 312.0,
+    "mean" : 230.3
+  },
+  "writes_total" : 4037,
+  "restarts_followed_by_an_election" : 1,
+  "method" : "one client writes back to back; SIGKILL the leader; stall = time from the kill to the first write acknowledged by another node; the killed node is restarted and caught up before the next kill",
+  "settings" : {
+    "election_timeout_ms" : "150-300",
+    "heartbeat_ms" : 50,
+    "client_attempt_timeout_ms" : 100,
+    "peer_reconnect_max_backoff_ms" : 50,
+    "network" : "localhost TCP"
+  },
+  "longest_benchmark_pause_ms" : 178,
+  "kills_detail" : [ {
+    "kill" : 1,
+    "killed_leader" : 0,
+    "new_leader" : 1,
+    "stall_ms" : 213.53,
+    "term_before" : 1,
+    "term_after_failover" : 2,
+    "term_after_restart" : 2
+  }, {
+    "kill" : 2,
+    "killed_leader" : 1,
+    "new_leader" : 0,
+    "stall_ms" : 255.28,
+    "term_before" : 2,
+    "term_after_failover" : 3,
+    "term_after_restart" : 3
+  }, {
+    "kill" : 3,
+    "killed_leader" : 0,
+    "new_leader" : 1,
+    "stall_ms" : 211.9,
+    "term_before" : 3,
+    "term_after_failover" : 4,
+    "term_after_restart" : 6
+  }, {
+    "kill" : 4,
+    "killed_leader" : 2,
+    "new_leader" : 0,
+    "stall_ms" : 239.84,
+    "term_before" : 6,
+    "term_after_failover" : 7,
+    "term_after_restart" : 7
+  }, {
+    "kill" : 5,
+    "killed_leader" : 0,
+    "new_leader" : 1,
+    "stall_ms" : 258.78,
+    "term_before" : 7,
+    "term_after_failover" : 8,
+    "term_after_restart" : 8
+  }, {
+    "kill" : 6,
+    "killed_leader" : 1,
+    "new_leader" : 0,
+    "stall_ms" : 195.01,
+    "term_before" : 8,
+    "term_after_failover" : 9,
+    "term_after_restart" : 9
+  }, {
+    "kill" : 7,
+    "killed_leader" : 0,
+    "new_leader" : 1,
+    "stall_ms" : 311.97,
+    "term_before" : 9,
+    "term_after_failover" : 10,
+    "term_after_restart" : 10
+  }, {
+    "kill" : 8,
+    "killed_leader" : 1,
+    "new_leader" : 2,
+    "stall_ms" : 206.91,
+    "term_before" : 10,
+    "term_after_failover" : 11,
+    "term_after_restart" : 11
+  }, {
+    "kill" : 9,
+    "killed_leader" : 2,
+    "new_leader" : 1,
+    "stall_ms" : 211.67,
+    "term_before" : 11,
+    "term_after_failover" : 12,
+    "term_after_restart" : 12
+  }, {
+    "kill" : 10,
+    "killed_leader" : 1,
+    "new_leader" : 0,
+    "stall_ms" : 255.25,
+    "term_before" : 12,
+    "term_after_failover" : 13,
+    "term_after_restart" : 13
+  }, {
+    "kill" : 11,
+    "killed_leader" : 0,
+    "new_leader" : 2,
+    "stall_ms" : 209.97,
+    "term_before" : 13,
+    "term_after_failover" : 14,
+    "term_after_restart" : 14
+  }, {
+    "kill" : 12,
+    "killed_leader" : 2,
+    "new_leader" : 0,
+    "stall_ms" : 251.64,
+    "term_before" : 14,
+    "term_after_failover" : 15,
+    "term_after_restart" : 15
+  }, {
+    "kill" : 13,
+    "killed_leader" : 0,
+    "new_leader" : 2,
+    "stall_ms" : 232.1,
+    "term_before" : 15,
+    "term_after_failover" : 16,
+    "term_after_restart" : 16
+  }, {
+    "kill" : 14,
+    "killed_leader" : 2,
+    "new_leader" : 0,
+    "stall_ms" : 224.53,
+    "term_before" : 16,
+    "term_after_failover" : 17,
+    "term_after_restart" : 17
+  }, {
+    "kill" : 15,
+    "killed_leader" : 0,
+    "new_leader" : 1,
+    "stall_ms" : 208.93,
+    "term_before" : 17,
+    "term_after_failover" : 18,
+    "term_after_restart" : 18
+  }, {
+    "kill" : 16,
+    "killed_leader" : 1,
+    "new_leader" : 0,
+    "stall_ms" : 224.91,
+    "term_before" : 18,
+    "term_after_failover" : 19,
+    "term_after_restart" : 19
+  }, {
+    "kill" : 17,
+    "killed_leader" : 0,
+    "new_leader" : 1,
+    "stall_ms" : 238.68,
+    "term_before" : 19,
+    "term_after_failover" : 20,
+    "term_after_restart" : 20
+  }, {
+    "kill" : 18,
+    "killed_leader" : 1,
+    "new_leader" : 2,
+    "stall_ms" : 242.1,
+    "term_before" : 20,
+    "term_after_failover" : 21,
+    "term_after_restart" : 21
+  }, {
+    "kill" : 19,
+    "killed_leader" : 2,
+    "new_leader" : 0,
+    "stall_ms" : 184.99,
+    "term_before" : 21,
+    "term_after_failover" : 22,
+    "term_after_restart" : 22
+  }, {
+    "kill" : 20,
+    "killed_leader" : 0,
+    "new_leader" : 1,
+    "stall_ms" : 233.91,
+    "term_before" : 22,
+    "term_after_failover" : 23,
+    "term_after_restart" : 23
+  }, {
+    "kill" : 21,
+    "killed_leader" : 1,
+    "new_leader" : 2,
+    "stall_ms" : 218.0,
+    "term_before" : 23,
+    "term_after_failover" : 24,
+    "term_after_restart" : 24
+  }, {
+    "kill" : 22,
+    "killed_leader" : 2,
+    "new_leader" : 0,
+    "stall_ms" : 300.74,
+    "term_before" : 24,
+    "term_after_failover" : 25,
+    "term_after_restart" : 25
+  }, {
+    "kill" : 23,
+    "killed_leader" : 0,
+    "new_leader" : 2,
+    "stall_ms" : 203.47,
+    "term_before" : 25,
+    "term_after_failover" : 26,
+    "term_after_restart" : 26
+  }, {
+    "kill" : 24,
+    "killed_leader" : 2,
+    "new_leader" : 1,
+    "stall_ms" : 250.6,
+    "term_before" : 26,
+    "term_after_failover" : 27,
+    "term_after_restart" : 27
+  }, {
+    "kill" : 25,
+    "killed_leader" : 1,
+    "new_leader" : 2,
+    "stall_ms" : 173.02,
+    "term_before" : 27,
+    "term_after_failover" : 28,
+    "term_after_restart" : 28
+  } ]
+}
