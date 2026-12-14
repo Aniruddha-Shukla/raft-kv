@@ -13,6 +13,7 @@ out/
 
 # Scratch output from simulations and benchmarks (small, curated files are added explicitly)
 traces/
+!visualizer/traces/
 bench/scratch/
 data/
 *.log

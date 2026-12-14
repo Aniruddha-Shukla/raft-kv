@@ -72,6 +72,15 @@ tasks.register<JavaExec>("simulate") {
     })
 }
 
+// Phase 9: the visualizer's example traces, written to visualizer/traces/ (deterministic).
+tasks.register<JavaExec>("demoTraces") {
+    group = "documentation"
+    description = "Records the visualizer's example traces into visualizer/traces/."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass = "raftkv.chaos.DemoTraces"
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+}
+
 // Phase 8 benchmarks and checks against real node processes. Each starts its own local cluster.
 fun registerBench(name: String, mainClassName: String, help: String, options: List<String>) {
     tasks.register<JavaExec>(name) {
