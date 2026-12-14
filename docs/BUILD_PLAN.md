@@ -4,7 +4,7 @@ One phase per branch (`phase-N`). A phase is done only when **every** acceptance
 passes, the "every phase" checklist is complete, and the result is recorded in
 `docs/BUILD_LOG.md`. The prompt to start each phase is in `docs/PHASE_PROMPTS.md`.
 
-**Current phase: 2.**
+**Current phase: 3.**
 
 Expected effort: about 4 to 6 weeks part-time. Phases 2, 3 and 6 are the hardest; budget
 extra time for them.
