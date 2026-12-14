@@ -93,3 +93,67 @@ results), open issues, and three interview-style questions about the phase.
    which runs first, and why must that rule not depend on anything but the run itself?
 2. Why does `SimRandom.chance(p)` draw a random number even when p is 0 or 1?
 3. What kinds of bugs can this simulator never find, and what would you use to find them?
+
+---
+
+## 2026-12-14: Phase 2, leader election
+
+**What changed**
+- `raftkv.core`: `RaftNode` (follower, candidate and leader roles; `currentTerm`,
+  `votedFor`; randomized election timeouts; heartbeats as empty AppendEntries),
+  `RaftConfig`, `Role`, `LogEntry`, the message records (`RequestVote`,
+  `RequestVoteReply`, `AppendEntries`, `AppendEntriesReply`), `Send`, `RandomSource`.
+  Every rule cites the paper, for example `// Fig. 2, RequestVote receiver rule 2`.
+- `raftkv.storage`: `Storage` (currentTerm and votedFor) and `MemoryStorage`. Durable state
+  was needed already: the Phase 2 chaos test crashes servers, and a server that forgot its
+  vote after a crash could vote twice in one term. Phase 4 adds the log, sync semantics and
+  file storage.
+- `raftkv.sim`: `RaftSimNode` (adapter from `RaftNode` to the simulator's `Node`, with a
+  trace state of role, term, vote and leader), `RaftCluster` (servers whose storage
+  survives crashes), `FaultInjector` (random crashes, restarts and partitions from the
+  run's RNG; heals everything at a set time). `SimRandom` now implements `RandomSource`.
+- `raftkv.check`: `SafetyChecker` (Election Safety after every step, remembering every
+  term's leader, so it also catches a second leader elected after the first crashed) and
+  `InvariantViolation`.
+- ADR 0003 (timing values).
+
+**Handlers and the rules they implement**
+- `onTick`: Fig. 2 Followers rule 2 and Candidates rule 4: no leader heard from and no vote
+  granted within the timeout, so start an election. Leaders send heartbeats every 50 ms.
+- `startElection`: Fig. 2 Candidates rule 1: increment the term, vote for self, reset the
+  timer, send RequestVote. The term and vote are persisted before any message leaves.
+- `handleRequestVote`: receiver rules 1 and 2: reject an older term; grant at most one vote
+  per term, and only to a candidate whose log is at least as up-to-date (section 5.4.1).
+- `handleRequestVoteReply`: Candidates rule 2: a majority of votes makes a leader; votes are
+  counted per server, so a duplicated reply cannot count twice.
+- `onMessage`: All Servers rule 2: any message with a higher term turns the receiver into a
+  follower of that term.
+
+**How it was verified** (`./gradlew build`: BUILD SUCCESSFUL, 35 tests, 0 failures)
+- Check 1: `ElectionClusterTest.neverTwoLeadersInOneTermAcross1000FaultySeeds`: 1,000
+  seeds (3 and 5 servers alternating), network with 5% drop, 2% duplicate, 2% reorder and
+  1 to 20 ms delay, `FaultInjector.Settings.aggressive` (a crash or partition decision
+  every 50 to 500 ms) for 8 s, then 2 s healed; Election Safety checked after every step.
+  No violation; 7,015 terms had a leader in total, so elections really happened.
+- Check 2: `healthyFiveNodeClusterElectsALeaderWithinTheBoundInEverySeed`: 1,000 seeds,
+  every one elects a leader within the stated bound of 3,000 ms; slowest was 443 ms.
+- Check 3: `crashedLeaderIsReplacedByALeaderWithAHigherTerm`: 100 seeds.
+- Check 4: `isolatedServerNeverBecomesLeaderAndClusterSettlesAfterHeal`: 100 seeds; the
+  isolated server's term rose by at least 5 in 3 s without it ever becoming leader, the
+  majority kept its leader, and after heal all 5 servers followed one leader in one term.
+- `SafetyCheckerTest`: the Election Safety check throws on two leaders in one term, also
+  when the first one is gone before the second is elected.
+- `RaftNodeElectionTest`: 9 handler-level unit tests (one vote per term, older terms
+  rejected, higher terms adopted, votes counted once per server, vote survives restart).
+
+**Open issues**
+- No seed failed, so there was no regression seed to keep in this phase.
+- A server partitioned alone raises its term and disrupts the leader when it returns (no
+  Pre-Vote). It is safe; the paper's section 9.6 Pre-Vote extension would avoid it. Not
+  planned.
+
+**Interview questions**
+1. Why are election timeouts randomized, and what goes wrong if every server uses 200 ms?
+2. Why must `votedFor` be saved before the RequestVoteReply is sent?
+3. A server was partitioned alone for a minute. What is its term when it comes back, and
+   what happens to the current leader?

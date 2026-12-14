@@ -2,6 +2,7 @@ package raftkv.sim;
 
 import java.util.List;
 import java.util.Random;
+import raftkv.core.RandomSource;
 
 /**
  * The one random number generator of a simulation run, created from the run's seed.
@@ -12,7 +13,7 @@ import java.util.Random;
  * java.util.Random} is used because its algorithm is fixed by the Java specification, so a seed
  * means the same thing on every JVM.
  */
-public final class SimRandom {
+public final class SimRandom implements RandomSource {
   private final long seed;
   private final Random random;
 
@@ -35,6 +36,7 @@ public final class SimRandom {
   }
 
   /** A uniformly random long in {@code [minInclusive, maxExclusive)}. */
+  @Override
   public long between(long minInclusive, long maxExclusive) {
     if (maxExclusive <= minInclusive) {
       throw new IllegalArgumentException(
