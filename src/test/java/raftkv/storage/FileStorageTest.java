@@ -10,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import raftkv.core.LogEntry;
+import raftkv.core.Snapshot;
 
 /** Phase 4 acceptance check 3: FileStorage round trips, torn tails and flipped bytes. */
 class FileStorageTest {
@@ -121,5 +122,85 @@ class FileStorageTest {
     assertThatThrownBy(() -> FileStorage.open(dir))
         .isInstanceOf(StorageCorruptedException.class)
         .hasMessageContaining("checksum mismatch in the record at byte 0");
+  }
+
+  @Test
+  void aSnapshotReplacesTheEntriesItCoversAndSurvivesARestart() {
+    try (FileStorage storage = FileStorage.open(dir)) {
+      storage.saveTermAndVote(2, 1);
+      storage.appendLog(List.of(e(1, 1), e(1, 2), e(2, 3), e(2, 4)));
+      storage.sync();
+      storage.saveSnapshot(new Snapshot(2, 1, "state at 2"));
+      storage.appendLog(List.of(e(2, 5)));
+      storage.sync();
+    }
+    try (FileStorage reopened = FileStorage.open(dir)) {
+      assertThat(reopened.loadSnapshot()).isEqualTo(new Snapshot(2, 1, "state at 2"));
+      assertThat(reopened.loadLog()).containsExactly(e(2, 3), e(2, 4), e(2, 5));
+      assertThat(reopened.currentTerm()).isEqualTo(2);
+      assertThat(reopened.votedFor()).isEqualTo(1);
+    }
+  }
+
+  @Test
+  void aSnapshotPastTheEndAfterATruncationLeavesAnEmptyLog() {
+    // The InstallSnapshot path when the follower's log conflicts: truncate, then save.
+    try (FileStorage storage = FileStorage.open(dir)) {
+      storage.appendLog(List.of(e(1, 1), e(1, 2), e(1, 3)));
+      storage.sync();
+      storage.truncateLog(3);
+      storage.saveSnapshot(new Snapshot(7, 3, "s7"));
+      storage.appendLog(List.of(e(3, 8)));
+      storage.sync();
+    }
+    try (FileStorage reopened = FileStorage.open(dir)) {
+      assertThat(reopened.loadSnapshot().lastIncludedIndex()).isEqualTo(7);
+      assertThat(reopened.loadLog()).containsExactly(e(3, 8));
+    }
+  }
+
+  @Test
+  void snapshotsKeepTheFileSmall() {
+    long biggest = 0;
+    try (FileStorage storage = FileStorage.open(dir)) {
+      for (long index = 1; index <= 1_000; index++) {
+        storage.appendLog(List.of(e(1, index)));
+        storage.sync();
+        if (index % 100 == 0) {
+          storage.saveSnapshot(new Snapshot(index, 1, "count=" + index));
+        }
+        biggest = Math.max(biggest, storage.fileSize());
+      }
+    }
+    // 100 entries of about 40 bytes each, plus the snapshot and term records.
+    assertThat(biggest).isLessThan(6_000);
+  }
+
+  @Test
+  void aRewriteThatCrashedBeforeItsRenameIsIgnored() throws IOException {
+    writeSample();
+    Files.writeString(dir.resolve(FileStorage.FILE_NAME + ".tmp"), "half-written snapshot file");
+    try (FileStorage reopened = FileStorage.open(dir)) {
+      assertThat(reopened.loadSnapshot()).isNull();
+      assertThat(reopened.loadLog()).containsExactly(e(1, 1), e(2, 2), e(3, 3));
+    }
+    assertThat(dir.resolve(FileStorage.FILE_NAME + ".tmp")).doesNotExist();
+  }
+
+  @Test
+  void aTornWriteAfterASnapshotIsStillCut() throws IOException {
+    try (FileStorage storage = FileStorage.open(dir)) {
+      storage.appendLog(List.of(e(1, 1), e(1, 2)));
+      storage.saveSnapshot(new Snapshot(1, 1, "s1"));
+      storage.appendLog(List.of(e(1, 3)));
+      storage.sync();
+    }
+    byte[] bytes = Files.readAllBytes(file());
+    Files.write(file(), java.util.Arrays.copyOf(bytes, bytes.length - 3));
+    try (FileStorage reopened = FileStorage.open(dir)) {
+      assertThat(reopened.loadSnapshot()).isEqualTo(new Snapshot(1, 1, "s1"));
+      assertThat(reopened.loadLog()).containsExactly(e(1, 2)); // entry 3 was torn
+      assertThat(reopened.recoveredBytesCut()).isPositive();
+    }
   }
 }

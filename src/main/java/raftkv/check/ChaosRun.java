@@ -1,12 +1,17 @@
 package raftkv.check;
 
 import java.util.List;
+import java.util.TreeMap;
+import raftkv.core.RaftNode;
 import raftkv.kv.History;
 import raftkv.sim.FaultInjector;
 import raftkv.sim.KvCluster;
 import raftkv.sim.NetworkConfig;
+import raftkv.sim.RaftHost;
 import raftkv.sim.SimKvClient;
 import raftkv.sim.SimRandom;
+import raftkv.sim.Simulator;
+import raftkv.sim.StepListener;
 import raftkv.sim.Trace;
 
 /**
@@ -36,7 +41,8 @@ public final class ChaosRun {
       int clients,
       NetworkConfig network,
       FaultInjector.Settings faults,
-      SimKvClient.Settings clientSettings) {
+      SimKvClient.Settings clientSettings,
+      long snapshotEvery) {
 
     /** A one-line description for reports. */
     public String describe() {
@@ -63,7 +69,8 @@ public final class ChaosRun {
           + faults.partitionProbability()
           + ", downtime up to "
           + faults.maxDowntimeMillis()
-          + " ms";
+          + " ms, snapshot every "
+          + (snapshotEvery == 0 ? "never" : snapshotEvery + " entries");
     }
   }
 
@@ -77,7 +84,8 @@ public final class ChaosRun {
       int crashes,
       int partitions,
       long clientRetries,
-      long steps) {}
+      long steps,
+      SnapshotWatcher snapshots) {}
 
   /**
    * The verdict on one seed.
@@ -96,7 +104,10 @@ public final class ChaosRun {
       int crashes,
       int partitions,
       long clientRetries,
-      long steps) {
+      long steps,
+      long snapshotsTaken,
+      long snapshotsInstalled,
+      long longestLog) {
 
     public boolean passed() {
       return failureKind == FailureKind.NONE;
@@ -151,7 +162,9 @@ public final class ChaosRun {
             random.pick(List.of(0L, 20L, 200L)),
             keys,
             false);
-    return new Scenario(servers, clients, network, faults, clientSettings);
+    // Drawn last, so the draws above are the same as in Phase 6 for every seed.
+    long snapshotEvery = random.pick(List.of(0L, 3L, 10L, 50L));
+    return new Scenario(servers, clients, network, faults, clientSettings, snapshotEvery);
   }
 
   /** Runs the cluster for one seed; stops at the first invariant violation or exception. */
@@ -165,8 +178,11 @@ public final class ChaosRun {
             scenario.network(),
             trace,
             scenario.clientSettings(),
-            bugs);
+            bugs,
+            scenario.snapshotEvery());
     new SafetyChecker().attachTo(cluster);
+    SnapshotWatcher snapshots = new SnapshotWatcher();
+    cluster.sim().addStepListener(snapshots);
     FaultInjector faults = new FaultInjector(cluster.sim(), cluster.serverIds(), scenario.faults());
     faults.start(FAULTS_END_MILLIS);
 
@@ -192,7 +208,49 @@ public final class ChaosRun {
         faults.crashes(),
         faults.partitions(),
         retries,
-        cluster.sim().steps());
+        cluster.sim().steps(),
+        snapshots);
+  }
+
+  /**
+   * Counts snapshots taken and installed over the whole run (a server's own counters restart with
+   * it) and the longest log any server held, in entries after its snapshot.
+   */
+  public static final class SnapshotWatcher implements StepListener {
+    private record Seen(RaftNode raft, long taken, long installed) {}
+
+    private final TreeMap<Integer, Seen> seen = new TreeMap<>();
+    private long taken = 0;
+    private long installed = 0;
+    private long longestLog = 0;
+
+    @Override
+    public void afterStep(Simulator sim) {
+      for (int id : sim.nodeIds()) {
+        if (!(sim.node(id) instanceof RaftHost host)) {
+          continue;
+        }
+        RaftNode raft = host.raft();
+        Seen before = seen.get(id);
+        boolean sameServer = before != null && before.raft() == raft;
+        taken += raft.snapshotsTaken() - (sameServer ? before.taken() : 0);
+        installed += raft.snapshotsInstalled() - (sameServer ? before.installed() : 0);
+        seen.put(id, new Seen(raft, raft.snapshotsTaken(), raft.snapshotsInstalled()));
+        longestLog = Math.max(longestLog, raft.log().lastIndex() - raft.log().snapshotIndex());
+      }
+    }
+
+    public long taken() {
+      return taken;
+    }
+
+    public long installed() {
+      return installed;
+    }
+
+    public long longestLog() {
+      return longestLog;
+    }
   }
 
   /** Checks a finished simulation: invariants first, then the history. */
@@ -236,6 +294,9 @@ public final class ChaosRun {
         run.crashes(),
         run.partitions(),
         run.clientRetries(),
-        run.steps());
+        run.steps(),
+        run.snapshots().taken(),
+        run.snapshots().installed(),
+        run.snapshots().longestLog());
   }
 }

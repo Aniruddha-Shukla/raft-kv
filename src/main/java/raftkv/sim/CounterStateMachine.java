@@ -16,6 +16,16 @@ public final class CounterStateMachine implements StateMachine {
     return Long.toString(count);
   }
 
+  @Override
+  public String takeSnapshot() {
+    return Long.toString(count);
+  }
+
+  @Override
+  public void restoreSnapshot(String data) {
+    count = Long.parseLong(data);
+  }
+
   public long count() {
     return count;
   }

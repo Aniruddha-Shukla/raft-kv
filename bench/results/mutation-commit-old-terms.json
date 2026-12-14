@@ -3,7 +3,7 @@
   "seeds" : 1000,
   "mutation" : "commit-old-terms",
   "threads" : 8,
-  "wall_clock_seconds" : 8.5,
+  "wall_clock_seconds" : 7.6,
   "failures" : 2,
   "failures_by_kind" : {
     "INVARIANT" : 2
@@ -19,28 +19,36 @@
     "message" : "Leader Completeness violated: leader 2 of term 17 lacks committed entry LogEntry[term=13, index=5, command={\"clientId\":\"c101\",\"sequence\":5,\"op\":\"DELETE\",\"key\":\"k2\",\"value\":null}] (t=6454)",
     "replay" : "./gradlew simulate -Pseed=427 -Ptrace -Pmutation=commit-old-terms"
   } ],
-  "operations_invoked" : 322052,
-  "operations_returned" : 319608,
-  "crashes_injected" : 9371,
-  "partitions_injected" : 10800,
-  "client_retries" : 117826,
-  "simulator_steps" : 10104606,
+  "operations_invoked" : 321434,
+  "operations_returned" : 318977,
+  "crashes_injected" : 9372,
+  "partitions_injected" : 10770,
+  "client_retries" : 117902,
+  "simulator_steps" : 10107807,
   "simulated_seconds_per_seed" : 12,
+  "seeds_with_snapshots" : 744,
+  "snapshots_taken" : 99498,
+  "snapshots_installed" : 8814,
+  "longest_log_with_snapshots" : {
+    "seed" : 697,
+    "entries" : 62,
+    "snapshot_every" : 50
+  },
   "largest_history" : {
     "seed" : 905,
     "operations" : 2808,
-    "check_millis" : 9.1
+    "check_millis" : 5.37
   },
   "largest_single_key_history" : {
     "seed" : 905,
     "operations" : 2808,
-    "check_millis" : 9.1
+    "check_millis" : 5.37
   },
   "slowest_check" : {
-    "seed" : 25,
-    "operations" : 271,
-    "check_millis" : 199.03,
-    "search_steps" : 8709
+    "seed" : 295,
+    "operations" : 1314,
+    "check_millis" : 124.66,
+    "search_steps" : 5103
   },
   "java" : "25.0.1",
   "cpus" : 8

@@ -28,7 +28,8 @@ public final class RaftSimNode implements Node, RaftHost {
       Integer leader,
       long lastIndex,
       long commitIndex,
-      long lastApplied) {}
+      long lastApplied,
+      long snapshotIndex) {}
 
   private final RaftNode raft;
   private final ApplyListener applyListener;
@@ -90,6 +91,7 @@ public final class RaftSimNode implements Node, RaftHost {
         raft.leaderId(),
         raft.log().lastIndex(),
         raft.commitIndex(),
-        raft.lastApplied());
+        raft.lastApplied(),
+        raft.log().snapshotIndex());
   }
 }

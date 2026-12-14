@@ -3,25 +3,25 @@
   "seeds" : 1000,
   "mutation" : "no-dedup",
   "threads" : 8,
-  "wall_clock_seconds" : 9.0,
-  "failures" : 817,
+  "wall_clock_seconds" : 10.8,
+  "failures" : 823,
   "failures_by_kind" : {
-    "NOT_LINEARIZABLE" : 817
+    "NOT_LINEARIZABLE" : 823
   },
   "first_failures" : [ {
     "seed" : 1,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 104 operations; at best 24 could be placed, then #23 c102 GET -> \"c100.8,c100.9,c100.9,\" [t=8799..8832] had to come next but the value was \"c100.8,c100.9,c101.6,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 130 operations; at best 24 could be placed, then #23 c102 GET -> \"c100.8,c100.9,c100.9,\" [t=8799..8832] had to come next but the value was \"c100.8,c100.9,c101.6,\"",
     "replay" : "./gradlew simulate -Pseed=1 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 2,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 439 operations; at best 45 could be placed, then #92 c104 GET -> \"c102-11c103.22,\" [t=2365..2372] had to come next but the value was \"c103-21c103.22,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 388 operations; at best 45 could be placed, then #92 c104 GET -> \"c102-11c103.22,\" [t=2365..2372] had to come next but the value was \"c103-21c103.22,\"",
     "replay" : "./gradlew simulate -Pseed=2 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 3,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 64 operations; at best 62 could be placed, then #52 c103 GET -> \"c100-10c100.11,c102.19,\" [t=9126..11756] had to come next but the value was \"c100-10c102.16,c102.18,c100.11,c102.19,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 75 operations; at best 10 could be placed, then #12 c103 GET -> \"c103-2\" [t=1796..1918] had to come next but the value was \"c100-1c100.2,\"",
     "replay" : "./gradlew simulate -Pseed=3 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 5,
@@ -31,22 +31,22 @@
   }, {
     "seed" : 6,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 423 operations; at best 5 could be placed, then #4 c103 GET -> \"c100.1,c100.1,\" [t=284..326] had to come next but the value was absent",
+    "message" : "history of key k0 is not linearizable: no valid order for 544 operations; at best 5 could be placed, then #4 c103 GET -> \"c100.1,c100.1,\" [t=284..326] had to come next but the value was absent",
     "replay" : "./gradlew simulate -Pseed=6 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 9,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 122 operations; at best 16 could be placed, then #34 c104 GET -> \"c104-7c102.7,c102.7,\" [t=2907..2962] had to come next but the value was \"c100-12\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 131 operations; at best 16 could be placed, then #34 c104 GET -> \"c104-7c102.7,c102.7,\" [t=2907..2962] had to come next but the value was \"c100-12\"",
     "replay" : "./gradlew simulate -Pseed=9 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 10,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 86 operations; at best 40 could be placed, then #40 c102 GET -> absent [t=8842..8912] had to come next but the value was \"c100.10,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 86 operations; at best 31 could be placed, then #31 c101 GET -> \"c100.6,c103.6,c102.8,c101.8,c100.7,c102.9,\" [t=8650..8712] had to come next but the value was \"c103.6,c102.8,c100.7,c101.8,c102.9,c102.10,\"",
     "replay" : "./gradlew simulate -Pseed=10 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 11,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 43 operations; at best 4 could be placed, then #0 c101 GET -> \"c100-6c100.7,c100.7,\" [t=4..1033] had to come next but the value was absent",
+    "message" : "history of key k0 is not linearizable: no valid order for 45 operations; at best 4 could be placed, then #0 c101 GET -> \"c100-6c100.7,c100.7,\" [t=4..1033] had to come next but the value was absent",
     "replay" : "./gradlew simulate -Pseed=11 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 12,
@@ -64,14 +64,19 @@
     "message" : "history of key k0 is not linearizable: no valid order for 66 operations; at best 20 could be placed, then #33 c101 GET -> \"c102.10,c101.13,c101.14,c101.14,\" [t=2989..3025] had to come next but the value was \"c100-8c101.14,\"",
     "replay" : "./gradlew simulate -Pseed=14 -Ptrace -Pmutation=no-dedup"
   }, {
+    "seed" : 15,
+    "kind" : "NOT_LINEARIZABLE",
+    "message" : "history of key k0 is not linearizable: no valid order for 67 operations; at best 31 could be placed, then #30 c104 GET -> \"c103-2\" [t=9658..9756] had to come next but the value was \"c102-7\"",
+    "replay" : "./gradlew simulate -Pseed=15 -Ptrace -Pmutation=no-dedup"
+  }, {
     "seed" : 16,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 164 operations; at best 47 could be placed, then #92 c100 GET -> \"c103-22c101.22,c101.22,c103.25,\" [t=1530..4603] had to come next but the value was \"c103-22c101.22,c103.25,c101.23,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 202 operations; at best 47 could be placed, then #92 c100 GET -> \"c103-22c101.22,c101.22,c103.25,\" [t=1530..4603] had to come next but the value was \"c103-22c101.22,c103.25,c101.23,\"",
     "replay" : "./gradlew simulate -Pseed=16 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 17,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 872 operations; at best 8 could be placed, then #8 c100 GET -> \"c102-1c100.4,c100.4,\" [t=255..269] had to come next but the value was \"c101-2c102.2,c100.4,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 652 operations; at best 8 could be placed, then #8 c100 GET -> \"c102-1c100.4,c100.4,\" [t=255..269] had to come next but the value was \"c101-2c102.2,c100.4,\"",
     "replay" : "./gradlew simulate -Pseed=17 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 18,
@@ -86,12 +91,12 @@
   }, {
     "seed" : 20,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 102 operations; at best 17 could be placed, then #18 c100 GET -> \"c100-7c100.9,c100.10,c100.11,c100.11,c100.12,c100.13,c100.13,\" [t=6509..6625] had to come next but the value was \"c100-7c100.9,c100.10,c100.11,c100.12,c100.13,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 91 operations; at best 47 could be placed, then #47 c102 GET -> \"c101-12c102.12,c102.12,\" [t=10064..10117] had to come next but the value was \"c101-12c102.12,\"",
     "replay" : "./gradlew simulate -Pseed=20 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 22,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 1407 operations; at best 82 could be placed, then #83 c103 GET -> \"c103-2\" [t=1143..1150] had to come next but the value was \"c102.28,c102.29,c101.23,\"",
+    "message" : "history of key k0 is not linearizable: no valid order for 953 operations; at best 42 could be placed, then #40 c101 GET -> \"c101-8c103.3,c103.3,\" [t=403..416] had to come next but the value was \"c100.12,c103.3,c103.4,\"",
     "replay" : "./gradlew simulate -Pseed=22 -Ptrace -Pmutation=no-dedup"
   }, {
     "seed" : 23,
@@ -99,38 +104,41 @@
     "message" : "history of key k1 is not linearizable: no valid order for 12 operations; at best 1 could be placed, then #7 c102 GET -> \"c102.4,c102.4,\" [t=5325..5440] had to come next but the value was \"c102.4,\"",
     "replay" : "./gradlew simulate -Pseed=23 -Ptrace -Pmutation=no-dedup"
   }, {
-    "seed" : 25,
+    "seed" : 24,
     "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 268 operations; at best 24 could be placed, then #20 c102 GET -> \"c104.6,c101.3,\" [t=1742..1834] had to come next but the value was \"c103-5c104.8,\"",
-    "replay" : "./gradlew simulate -Pseed=25 -Ptrace -Pmutation=no-dedup"
-  }, {
-    "seed" : 26,
-    "kind" : "NOT_LINEARIZABLE",
-    "message" : "history of key k0 is not linearizable: no valid order for 392 operations; at best 348 could be placed, then #697 c102 GET -> \"c100-176c103.168,c100.179,c100.180,c101.162,c102.179,c103.173,c101.162,\" [t=10800..10836] had to come next but the value was \"c100-176c103.168,c100.179,c100.180,c101.162,c102.179,c103.173,\"",
-    "replay" : "./gradlew simulate -Pseed=26 -Ptrace -Pmutation=no-dedup"
+    "message" : "history of key k0 is not linearizable: no valid order for 51 operations; at best 33 could be placed, then #33 c100 GET -> \"c101-16c101.17,c100.16,\" [t=7503..7541] had to come next but the value was \"c101-16c101.17,\"",
+    "replay" : "./gradlew simulate -Pseed=24 -Ptrace -Pmutation=no-dedup"
   } ],
-  "operations_invoked" : 321073,
-  "operations_returned" : 318613,
-  "crashes_injected" : 9387,
-  "partitions_injected" : 10894,
-  "client_retries" : 118147,
-  "simulator_steps" : 10103598,
+  "operations_invoked" : 321865,
+  "operations_returned" : 319412,
+  "crashes_injected" : 9329,
+  "partitions_injected" : 10856,
+  "client_retries" : 117853,
+  "simulator_steps" : 10123893,
   "simulated_seconds_per_seed" : 12,
+  "seeds_with_snapshots" : 744,
+  "snapshots_taken" : 99582,
+  "snapshots_installed" : 8806,
+  "longest_log_with_snapshots" : {
+    "seed" : 697,
+    "entries" : 64,
+    "snapshot_every" : 50
+  },
   "largest_history" : {
     "seed" : 905,
     "operations" : 2808,
-    "check_millis" : 1.87
+    "check_millis" : 1.26
   },
   "largest_single_key_history" : {
     "seed" : 905,
     "operations" : 2808,
-    "check_millis" : 1.87
+    "check_millis" : 1.26
   },
   "slowest_check" : {
-    "seed" : 207,
-    "operations" : 1933,
-    "check_millis" : 56.01,
-    "search_steps" : 40533
+    "seed" : 327,
+    "operations" : 211,
+    "check_millis" : 316.34,
+    "search_steps" : 119
   },
   "java" : "25.0.1",
   "cpus" : 8

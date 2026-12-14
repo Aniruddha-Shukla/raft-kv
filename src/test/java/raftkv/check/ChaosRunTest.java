@@ -34,15 +34,20 @@ class ChaosRunTest {
     assertCaughtAndReplays("no-dedup");
   }
 
+  @Test
+  void leavingTheSessionsOutOfSnapshotsIsCaught() {
+    assertCaughtAndReplays("snapshot-without-sessions");
+  }
+
   private static void assertCaughtAndReplays(String mutation) {
     KvCluster.Bugs bugs = KvCluster.Bugs.named(mutation);
     long caught = -1;
-    for (long seed = 1; seed <= 200 && caught < 0; seed++) {
+    for (long seed = 1; seed <= 300 && caught < 0; seed++) {
       if (!ChaosRun.run(seed, bugs, Trace.off()).passed()) {
         caught = seed;
       }
     }
-    assertThat(caught).as("%s is caught within 200 seeds", mutation).isPositive();
+    assertThat(caught).as("%s is caught within 300 seeds", mutation).isPositive();
 
     Trace first = Trace.hashing();
     ChaosRun.Outcome once = ChaosRun.run(caught, bugs, first);

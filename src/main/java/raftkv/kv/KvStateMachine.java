@@ -12,6 +12,10 @@ import raftkv.core.StateMachine;
  * request. A request whose sequence number was already applied is not executed again; the saved
  * result is returned instead (ADR 0007). That turns the client's "at least once" retries into
  * "exactly once" effects. Created by {@link KvServer}, one per server.
+ *
+ * <p>A snapshot holds the data <b>and the session table</b> (ADR 0010). Without the sessions, a
+ * server restored from a snapshot would forget which requests it already applied, and a retry that
+ * reaches the log after the snapshot would be applied a second time.
  */
 public final class KvStateMachine implements StateMachine {
 
@@ -21,14 +25,23 @@ public final class KvStateMachine implements StateMachine {
   private final TreeMap<String, String> data = new TreeMap<>();
   private final TreeMap<String, Session> sessions = new TreeMap<>();
   private final boolean detectDuplicates;
+  private final boolean sessionsInSnapshot;
   private long duplicatesSkipped = 0;
+
+  /** A correct state machine. */
+  public KvStateMachine() {
+    this(true, true);
+  }
 
   /**
    * @param detectDuplicates false only for the mutation test that proves the linearizability
    *     checker notices duplicate execution
+   * @param sessionsInSnapshot false only for the mutation test that leaves the session table out of
+   *     snapshots
    */
-  public KvStateMachine(boolean detectDuplicates) {
+  public KvStateMachine(boolean detectDuplicates, boolean sessionsInSnapshot) {
     this.detectDuplicates = detectDuplicates;
+    this.sessionsInSnapshot = sessionsInSnapshot;
   }
 
   @Override
@@ -63,6 +76,21 @@ public final class KvStateMachine implements StateMachine {
         yield null;
       }
     };
+  }
+
+  @Override
+  public String takeSnapshot() {
+    TreeMap<String, Session> savedSessions = sessionsInSnapshot ? sessions : new TreeMap<>();
+    return KvCodec.encodeSnapshot(new KvCodec.KvSnapshot(data, savedSessions));
+  }
+
+  @Override
+  public void restoreSnapshot(String snapshotData) {
+    KvCodec.KvSnapshot snapshot = KvCodec.decodeSnapshot(snapshotData);
+    data.clear();
+    data.putAll(snapshot.data());
+    sessions.clear();
+    sessions.putAll(snapshot.sessions());
   }
 
   /** The current value of a key (null if absent). For tests and for local reads. */

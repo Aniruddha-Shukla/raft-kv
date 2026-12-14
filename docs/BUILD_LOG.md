@@ -412,3 +412,99 @@ V's second), and two leaders in one term can overwrite each other's committed en
    (linearized set, value) keep it fast, and why can each key be checked on its own?
 3. A new leader answers a read from its own state machine. Describe exactly how that returns
    a stale value even though it really is the leader (seed 1).
+
+## 2026-12-14: Phase 7, snapshots and log compaction
+
+**What changed**
+- `raftkv.core`: `Snapshot(lastIncludedIndex, lastIncludedTerm, data)`; messages
+  `InstallSnapshot` (whole snapshot, no chunks) and `InstallSnapshotReply(term, matchIndex)`;
+  `StateMachine.takeSnapshot()` / `restoreSnapshot()`; `RaftConfig.snapshotEveryEntries`
+  (0 = never; `withSnapshotEvery`).
+- `RaftLog` has a base (snapshot index and term); `compactUpTo`; reading a compacted entry
+  throws.
+- `RaftNode`: starts from the stored snapshot; takes a snapshot every K applied entries; the
+  leader sends its snapshot when a follower's nextIndex is inside it; follower rules of Figure
+  13 (reject older term, ignore what is already committed, keep a matching suffix or discard
+  the log, restore the state machine); AppendEntries that start inside the snapshot are
+  checked from its end.
+- `Storage.loadSnapshot/saveSnapshot`. `SimStorage`: one more pending write. `FileStorage`:
+  a snapshot rewrites the file (snapshot record, term and vote, remaining entries) via a temp
+  file, force, atomic rename, directory force where allowed; leftover temp files are deleted
+  on open (ADR 0010).
+- `KvStateMachine` snapshots the data and the session table (JSON, sorted keys); new
+  mutation `snapshot-without-sessions`.
+- `SafetyChecker`: entries inside a snapshot count as present once the snapshot's last entry
+  is checked against the committed one (and a snapshot must not pass the commit index).
+- `ChaosRun` draws K from {never, 3, 10, 50} per seed (drawn last, so the other draws are as
+  in Phase 6) and counts snapshots taken and installed over a run (`SnapshotWatcher`).
+- ADR 0010.
+
+**How it was verified** (`./gradlew build`: BUILD SUCCESSFUL, 113 tests, 0 failures)
+- Check 1, **10,000 chaos seeds with snapshots** (`./gradlew simulate -Pseeds=10000`,
+  `bench/results/chaos-10000.json`, which now holds this run): **0 failures**. 58.4 s on 8
+  threads (Apple M1). 7,491 seeds had snapshots on: 1,263,322 snapshots taken, 119,235
+  installed through InstallSnapshot. 3,268,212 operations invoked, 3,243,539 returned; 97,848
+  crashes, 106,928 partitions, 1,174,029 client retries. Largest history 3,789 operations
+  (seed 2620), checked in 4.99 ms. Longest log in a seed with snapshots: 74 entries (seed
+  4809, K = 50).
+- Check 2: `SnapshotClusterTest.aFollowerCutOffForALongTimeCatchesUpThroughInstallSnapshot`:
+  20 seeds, 3 servers, K = 10; one follower cut off for 5 s while clients write; the leader's
+  snapshot index passes the follower's last index; after healing, the follower installs a
+  snapshot (33 installs over the 20 seeds) and reaches the leader's applied index with the
+  same data.
+- Check 3, the bound: a server's log holds at most K - 1 applied entries plus the entries not
+  yet applied (ADR 0010). `logsStayUnderTwiceKInALongRunWithFaults`: 120 simulated seconds,
+  3 servers, 4 clients, crashes and partitions for 115 s, K = 100: the longest log (memory or
+  storage, any server, any step) was **103 entries**, under the stated bound of 2K = 200.
+  The same run without snapshots reached 6,284 entries.
+- Restart from snapshot plus log: `InstallSnapshotTest` (SimStorage; restored count, not
+  replayed) and `aServerOnFileStorageRestartsFromItsSnapshotAndRemainingLog` (one-server
+  cluster on FileStorage, 434 appends, K = 100: restarts with lastApplied 400 and log up to
+  434; after a new entry commits, every key holds exactly the expected appends; the file never
+  exceeded 11,164 bytes).
+- `InstallSnapshotTest` (9 unit tests): compaction base, snapshot every K with storage
+  compacted, restart, conflicting snapshot discards the log, matching snapshot keeps the
+  suffix, already-committed snapshot ignored, older term rejected, AppendEntries starting
+  inside the snapshot, leader sends its snapshot for compacted entries.
+- `FileStorageTest` (12): + snapshot survives restart with the later entries; truncate then
+  snapshot leaves an empty log; 1,000 appends with a snapshot every 100 keep the file under
+  6,000 bytes; a leftover temp file is ignored and deleted; a torn write after a snapshot is
+  still cut.
+- `KvStateMachineTest`: a snapshot carries data and sessions (a retry after restore is not
+  applied); without sessions the retry applies twice.
+- Mutations, 1,000 seeds each with the Phase 7 scenarios (`bench/results/mutation-*.json`):
+
+  | mutation | seeds caught | how | first seed |
+  |---|---|---|---|
+  | `no-dedup` | 823 / 1000 | not linearizable | 1 |
+  | `local-reads` | 213 / 1000 | not linearizable | 2 |
+  | `snapshot-without-sessions` | 71 / 1000 | not linearizable | 10 |
+  | `forget-vote` | 14 / 1000 | Election Safety | 124 |
+  | `commit-old-terms` | 2 / 1000 | Leader Completeness | 417 |
+
+- `snapshot-without-sessions`, seed 10 (3 servers, 4 clients, one key, retry after 100 ms,
+  snapshot every 3 entries), from the replayed trace: client c100 invoked `append "c100.6,"`
+  at t=4894 and kept retrying until it returned at t=8287, so the command reached the log
+  three times (indexes 29, 37 and 39). The first copy was applied at index 29. Node 1
+  installed a snapshot at t=7224 whose session table was empty (the mutation), so it no
+  longer knew c100's request 6 was done. A DELETE emptied k0 (returned t=8284); then node 1
+  applied the copy at index 37 as new. At t=8677 it answered a GET with
+  `"c100.6,c103.6,..."`: one append took effect twice, before and after the DELETE.
+
+**Why the session table must be inside the snapshot:** the session table is part of the
+state that decides what `apply` does. Leave it out and a restored server forgets which
+requests it executed, so a retry that sits in the log after the snapshot is executed again
+(seed 10 above).
+
+**Open issues**
+- Snapshots go in one message and are taken synchronously; large states would need chunks
+  (Figure 13's offset and done) and a byte-size trigger (ADR 0010).
+- A cut-off server's rising term still disrupts the leader when it returns (no PreVote);
+  safe, but causes one extra election.
+
+**Interview questions**
+1. Why must the client session table be part of the snapshot? Walk through seed 10.
+2. A follower receives InstallSnapshot whose last entry matches an entry in its log. What does
+   it keep, and why is discarding everything wrong there?
+3. How does FileStorage make "new snapshot plus remaining log" atomic, and what happens if the
+   power fails halfway through the rewrite?

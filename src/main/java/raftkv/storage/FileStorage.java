@@ -11,11 +11,13 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.CRC32;
 import raftkv.core.LogEntry;
+import raftkv.core.Snapshot;
 
 /**
  * Durable storage in one append-only file, for real node processes ({@code raftkv.net}).
@@ -31,6 +33,10 @@ import raftkv.core.LogEntry;
  * anyone (ADR 0006). On open, the file is replayed record by record. A last record that is
  * incomplete or fails its checksum was being written during a crash: it is cut off. A bad record
  * before the end is real corruption: opening fails with {@link StorageCorruptedException}.
+ *
+ * <p>Saving a snapshot rewrites the file: a new file holding a snapshot record, the term and vote,
+ * and the entries after the snapshot is written beside it, forced, and renamed over the old one. So
+ * the file stays small, and a crash leaves either the old file or the new one (ADR 0010).
  */
 public final class FileStorage implements Storage, AutoCloseable {
   static final String FILE_NAME = "raft-state.log";
@@ -38,17 +44,19 @@ public final class FileStorage implements Storage, AutoCloseable {
   private static final byte TERM_AND_VOTE = 1;
   private static final byte APPEND = 2;
   private static final byte TRUNCATE = 3;
+  private static final byte SNAPSHOT = 4;
   private static final int HEADER_BYTES = 8; // length + CRC32
   private static final int NO_VOTE = -1;
 
   private final Path file;
-  private final FileChannel channel;
+  private FileChannel channel; // replaced when a snapshot rewrites the file
   private final ByteArrayOutputStream unsynced = new ByteArrayOutputStream();
 
   // The state as of the last write, mirrored in memory.
   private long currentTerm = 0;
   private Integer votedFor = null;
-  private final ArrayList<LogEntry> log = new ArrayList<>();
+  private Snapshot snapshot = null;
+  private final ArrayList<LogEntry> log = new ArrayList<>(); // the entries after the snapshot
   private long recoveredBytesCut = 0;
 
   private FileStorage(Path file, FileChannel channel) {
@@ -61,6 +69,8 @@ public final class FileStorage implements Storage, AutoCloseable {
     try {
       Files.createDirectories(directory);
       Path file = directory.resolve(FILE_NAME);
+      // A rewrite that crashed before its rename: the old file is still the real one.
+      Files.deleteIfExists(tempFile(file));
       FileChannel channel =
           FileChannel.open(
               file, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
@@ -90,41 +100,48 @@ public final class FileStorage implements Storage, AutoCloseable {
   }
 
   @Override
+  public Snapshot loadSnapshot() {
+    return snapshot;
+  }
+
+  @Override
   public void saveTermAndVote(long term, Integer votedFor) {
     this.currentTerm = term;
     this.votedFor = votedFor;
-    writeRecord(out -> {
-      out.writeByte(TERM_AND_VOTE);
-      out.writeLong(term);
-      out.writeInt(votedFor == null ? NO_VOTE : votedFor);
-    });
+    writeRecord(unsynced, termAndVoteRecord(term, votedFor));
   }
 
   @Override
   public void appendLog(List<LogEntry> entries) {
     for (LogEntry entry : entries) {
-      if (entry.index() != log.size() + 1) {
+      if (entry.index() != lastIndex() + 1) {
         throw new IllegalArgumentException("entry " + entry.index() + " is not next in the log");
       }
       log.add(entry);
-      writeRecord(out -> {
-        out.writeByte(APPEND);
-        out.writeLong(entry.term());
-        out.writeLong(entry.index());
-        writeString(out, entry.command());
-      });
+      writeRecord(unsynced, appendRecord(entry));
     }
   }
 
   @Override
   public void truncateLog(long fromIndex) {
-    while (log.size() >= fromIndex) {
-      log.remove(log.size() - 1);
-    }
-    writeRecord(out -> {
-      out.writeByte(TRUNCATE);
-      out.writeLong(fromIndex);
-    });
+    removeEntriesFrom(fromIndex);
+    writeRecord(
+        unsynced,
+        out -> {
+          out.writeByte(TRUNCATE);
+          out.writeLong(fromIndex);
+        });
+  }
+
+  /**
+   * Saves the snapshot by rewriting the whole file, so it is durable when this returns (earlier
+   * than {@link #sync()} would make it; durable early is always allowed).
+   */
+  @Override
+  public void saveSnapshot(Snapshot newSnapshot) {
+    snapshot = newSnapshot;
+    log.removeIf(entry -> entry.index() <= newSnapshot.lastIncludedIndex());
+    rewriteFile();
   }
 
   /**
@@ -159,6 +176,15 @@ public final class FileStorage implements Storage, AutoCloseable {
     }
   }
 
+  /** The size of the file on disk, in bytes (for the log-size bound in tests and benchmarks). */
+  public long fileSize() {
+    try {
+      return channel.size();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   /** How many bytes of torn tail were cut off when the file was opened (for tests and logs). */
   public long recoveredBytesCut() {
     return recoveredBytesCut;
@@ -175,19 +201,113 @@ public final class FileStorage implements Storage, AutoCloseable {
     void write(DataOutputStream out) throws IOException;
   }
 
-  private void writeRecord(PayloadWriter payloadWriter) {
+  private static PayloadWriter termAndVoteRecord(long term, Integer votedFor) {
+    return out -> {
+      out.writeByte(TERM_AND_VOTE);
+      out.writeLong(term);
+      out.writeInt(votedFor == null ? NO_VOTE : votedFor);
+    };
+  }
+
+  private static PayloadWriter appendRecord(LogEntry entry) {
+    return out -> {
+      out.writeByte(APPEND);
+      out.writeLong(entry.term());
+      out.writeLong(entry.index());
+      writeString(out, entry.command());
+    };
+  }
+
+  private static PayloadWriter snapshotRecord(Snapshot snapshot) {
+    return out -> {
+      out.writeByte(SNAPSHOT);
+      out.writeLong(snapshot.lastIncludedIndex());
+      out.writeLong(snapshot.lastIncludedTerm());
+      writeString(out, snapshot.data());
+    };
+  }
+
+  /** Adds one record (header and payload) to {@code target}. */
+  private static void writeRecord(ByteArrayOutputStream target, PayloadWriter payloadWriter) {
     try {
       ByteArrayOutputStream payloadBytes = new ByteArrayOutputStream();
       payloadWriter.write(new DataOutputStream(payloadBytes));
       byte[] payload = payloadBytes.toByteArray();
       CRC32 crc = new CRC32();
       crc.update(payload);
-      DataOutputStream out = new DataOutputStream(unsynced);
+      DataOutputStream out = new DataOutputStream(target);
       out.writeInt(payload.length);
       out.writeInt((int) crc.getValue());
       out.write(payload);
     } catch (IOException e) {
       throw new UncheckedIOException(e); // cannot happen: writing to memory
+    }
+  }
+
+  // ---- Rewriting the file for a snapshot
+  // ---------------------------------------------------------
+
+  /**
+   * Writes the current state (snapshot, term and vote, entries after the snapshot) to a temporary
+   * file, forces it, and renames it over the real file. A rename within one directory is atomic, so
+   * after a crash the file is either all old or all new. Records written but not yet synced need no
+   * separate write: what they describe is already in the in-memory state written here.
+   */
+  private void rewriteFile() {
+    ByteArrayOutputStream content = new ByteArrayOutputStream();
+    writeRecord(content, snapshotRecord(snapshot));
+    writeRecord(content, termAndVoteRecord(currentTerm, votedFor));
+    for (LogEntry entry : log) {
+      writeRecord(content, appendRecord(entry));
+    }
+    Path temp = tempFile(file);
+    try {
+      try (FileChannel out =
+          FileChannel.open(
+              temp,
+              StandardOpenOption.CREATE,
+              StandardOpenOption.TRUNCATE_EXISTING,
+              StandardOpenOption.WRITE)) {
+        ByteBuffer bytes = ByteBuffer.wrap(content.toByteArray());
+        while (bytes.hasRemaining()) {
+          out.write(bytes);
+        }
+        out.force(true);
+      }
+      channel.close();
+      Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      syncDirectory(file.getParent());
+      channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+      unsynced.reset();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * Forces the directory entry, so the rename itself survives a crash. Linux allows this; some
+   * systems (macOS) do not open directories this way, and there we rely on the rename alone.
+   */
+  private static void syncDirectory(Path directory) {
+    try (FileChannel dir = FileChannel.open(directory, StandardOpenOption.READ)) {
+      dir.force(true);
+    } catch (IOException e) {
+      // not supported on this system; see above
+    }
+  }
+
+  private static Path tempFile(Path file) {
+    return file.resolveSibling(FILE_NAME + ".tmp");
+  }
+
+  private long lastIndex() {
+    long base = snapshot == null ? 0 : snapshot.lastIncludedIndex();
+    return base + log.size();
+  }
+
+  private void removeEntriesFrom(long fromIndex) {
+    while (!log.isEmpty() && log.getLast().index() >= fromIndex) {
+      log.removeLast();
     }
   }
 
@@ -263,16 +383,17 @@ public final class FileStorage implements Storage, AutoCloseable {
         long term = in.readLong();
         long index = in.readLong();
         String command = readString(in);
-        if (index != log.size() + 1) {
+        if (index != lastIndex() + 1) {
           throw new StorageCorruptedException("entry " + index + " out of order in " + file);
         }
         log.add(new LogEntry(term, index, command));
       }
-      case TRUNCATE -> {
-        long fromIndex = in.readLong();
-        while (log.size() >= fromIndex) {
-          log.remove(log.size() - 1);
-        }
+      case TRUNCATE -> removeEntriesFrom(in.readLong());
+      case SNAPSHOT -> {
+        long index = in.readLong();
+        long term = in.readLong();
+        snapshot = new Snapshot(index, term, readString(in));
+        log.removeIf(entry -> entry.index() <= index);
       }
       default -> throw new StorageCorruptedException("unknown record type " + type + " in " + file);
     }

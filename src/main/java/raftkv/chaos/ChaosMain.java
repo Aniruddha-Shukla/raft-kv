@@ -112,6 +112,9 @@ public final class ChaosMain {
         outcome.crashes(),
         outcome.partitions(),
         outcome.clientRetries());
+    System.out.printf(
+        "snapshots: %d taken, %d installed; longest log after a snapshot: %d entries%n",
+        outcome.snapshotsTaken(), outcome.snapshotsInstalled(), outcome.longestLog());
     System.out.println("trace: " + lines + " lines, sha256 " + hash);
     if (writeTrace) {
       System.out.println("trace written to " + tracePath.toAbsolutePath());
@@ -179,6 +182,10 @@ public final class ChaosMain {
     long partitions = 0;
     long retries = 0;
     long steps = 0;
+    long snapshotsTaken = 0;
+    long snapshotsInstalled = 0;
+    long seedsWithSnapshots = 0;
+    Timed longestLog = null;
     Timed largestHistory = null;
     Timed largestKeyHistory = null;
     Timed slowestCheck = null;
@@ -192,6 +199,14 @@ public final class ChaosMain {
       partitions += o.partitions();
       retries += o.clientRetries();
       steps += o.steps();
+      snapshotsTaken += o.snapshotsTaken();
+      snapshotsInstalled += o.snapshotsInstalled();
+      if (o.scenario().snapshotEvery() > 0) {
+        seedsWithSnapshots++;
+        if (longestLog == null || o.longestLog() > longestLog.outcome().longestLog()) {
+          longestLog = timed;
+        }
+      }
       if (largestHistory == null || o.operations() > largestHistory.outcome().operations()) {
         largestHistory = timed;
       }
@@ -230,6 +245,15 @@ public final class ChaosMain {
     summary.put("client_retries", retries);
     summary.put("simulator_steps", steps);
     summary.put("simulated_seconds_per_seed", ChaosRun.RUN_END_MILLIS / 1000);
+    summary.put("seeds_with_snapshots", seedsWithSnapshots);
+    summary.put("snapshots_taken", snapshotsTaken);
+    summary.put("snapshots_installed", snapshotsInstalled);
+    if (longestLog != null) {
+      ObjectNode longest = summary.putObject("longest_log_with_snapshots");
+      longest.put("seed", longestLog.outcome().seed());
+      longest.put("entries", longestLog.outcome().longestLog());
+      longest.put("snapshot_every", longestLog.outcome().scenario().snapshotEvery());
+    }
     ObjectNode largest = summary.putObject("largest_history");
     largest.put("seed", largestHistory.outcome().seed());
     largest.put("operations", largestHistory.outcome().operations());
@@ -263,6 +287,12 @@ public final class ChaosMain {
         summary.get("crashes_injected").asLong(),
         summary.get("partitions_injected").asLong(),
         summary.get("client_retries").asLong());
+    System.out.printf(
+        "snapshots: %d taken, %d installed in %d seeds with snapshots; longest log: %s%n",
+        summary.get("snapshots_taken").asLong(),
+        summary.get("snapshots_installed").asLong(),
+        summary.get("seeds_with_snapshots").asLong(),
+        summary.get("longest_log_with_snapshots"));
     System.out.println("largest history: " + summary.get("largest_history"));
     System.out.println("largest single-key history: " + summary.get("largest_single_key_history"));
     System.out.println("slowest check: " + summary.get("slowest_check"));
