@@ -687,7 +687,7 @@ and the ArchUnit determinism rules pass)
   election timeout of hearing from a leader) or Pre-Vote would stop that; both change core
   logic and would need the simulator and mutations first. Not done.
 - The leader writes its own log before replicating (one sync on each side in series); the
-  paper's section 10.2.1 parallel write is future work (ADR 0011).
+  thesis's section 10.2.1 parallel write is future work (ADR 0011).
 - No TLS or authentication; fixed membership; a client that never reads its replies could
   block the event loop (ADR 0011).
 - Benchmarks run every node on one laptop that shares one SSD and was under memory pressure
@@ -711,3 +711,154 @@ and the ArchUnit determinism rules pass)
    backing off its reconnect, the follower campaigns with a log that is behind; it cannot
    win, but its higher term makes the leader step down. Measured: 11 of 25 restarts caused
    an election with a 1 s cap, 1 of 25 with 50 ms.
+
+## 2026-12-14: Phase 9, visualizer, final README and demo
+
+**What changed**
+- Traces now carry what a replay needs (ADR 0012): each `state` event has the log after the
+  snapshot as term runs (`[[term, count], ...]`); the fault injector writes a `heal` note when a
+  partition ends; and the last line is the checkers' verdict (`"e":"check"`, `OK` or the failure
+  kind and message), written by the new `ChaosRun.recordVerdict`. `ChaosRun.Simulation` gained
+  `endMillis`, the simulated time the run stopped. Bulk chaos runs use `Trace.off()`, so none of
+  this is computed there.
+- `raftkv.chaos.DemoTraces` (`./gradlew demoTraces`) records three traces into
+  `visualizer/traces/`, plus `index.json` with a title and a description built from facts of
+  each run (who led which term, commit indexes, the checker's verdict):
+  - `election.jsonl`: 3 servers, 1 client, 12 operations, no faults, 2 simulated seconds;
+  - `partition-5-nodes.jsonl`: 5 servers, 2 clients; at 1,500 ms the leader and one follower
+    are cut off from the other three and the clients; the network heals at 3,500 ms; the run
+    ends at 4,500 ms;
+  - `mutation-forget-vote.jsonl`: chaos seed 282 with `forget-vote`, stopped by the checker.
+  The partition run was first 1,000 operations per client over 6 s (916,528 bytes, too close
+  to the 1 MB limit) and was cut to 40 operations per client over 4.5 s (639,267 bytes).
+- `visualizer/`: a static page in plain HTML, CSS and JavaScript, no framework and no build
+  step. It lists the traces from `index.json` (or opens any trace file), and on a timeline
+  with a slider, play/pause and step buttons it draws the servers with role and term, crashed
+  servers, partitions, messages in flight, each server's log coloured by term (committed,
+  uncommitted, compacted), the clients' pending operations, the event list, and the verdict.
+  Marks above the slider show new leaders, partitions, heals, crashes, restarts and checker
+  failures. Two fixes after the first browser check: clients were drawn as servers (they also
+  write `tick` events; now only nodes with `state` events are servers), and the verdict line
+  read a field that does not exist (`message`, now `detail`).
+- `DemoTracesTest` records the traces into a temporary folder and checks that they equal the
+  committed copies (so the demo cannot go stale), each is under 1 MB, and each shows what it
+  claims: 5 servers with a `partition` note, a `heal` note and at least two leaders; the
+  mutation trace ends in an `INVARIANT` verdict for Election Safety.
+- `.github/workflows/pages.yml` publishes `visualizer/` with `actions/configure-pages@v6`,
+  `upload-pages-artifact@v5` and `deploy-pages@v5` (the latest releases, checked with
+  `gh api`). It skips itself while the repository is private. Pages was **not** switched on:
+  the owner decides (settings below).
+- `README.md` rewritten as the final version: what RaftKV is, the live demo link, quick start,
+  an architecture diagram (Mermaid) and package table, how correctness is tested, the
+  generated results tables (unchanged), how to reproduce every results file, limitations,
+  what is out of scope, and next steps.
+- ADR 0012 (visualizer and recorded traces). CLAUDE.md: the layout notes for `chaos/` and
+  `visualizer/`, plus the `demoTraces` and local visualizer commands. `.gitignore` keeps
+  ignoring `traces/` but not `visualizer/traces/`.
+- Citation fix: the leader's parallel disk write is section 10.2.1 of Ongaro's PhD thesis, not
+  of the Raft paper; corrected in ADR 0011 and in the Phase 8 open issues.
+
+**Newcomer check** (fresh `git clone --branch phase-9` into a temp folder, following only the
+README). First pass, at commit e636128:
+- `./gradlew build`: BUILD SUCCESSFUL. `./gradlew simulate -Pseeds=1000`: BUILD SUCCESSFUL
+  (the task exits with an error if any seed fails, so 0 failures). `./gradlew clusterCheck`:
+  CLUSTER CHECK PASSED, all steps. `./gradlew demoTraces`: the three files came out identical
+  to the committed ones. `./gradlew resultsTables -Pwrite`: ran.
+- **Broke 1:** `./gradlew simulate -Pseed=282 -Pmutation=forget-vote -Ptrace` ends in BUILD
+  FAILED. That is correct (the seed is caught on purpose, and a failing seed exits with an
+  error), but the README did not say so; it now explains it and how to open the trace.
+- **Broke 2:** the quick start's `./gradlew clusterCheck` overwrote the committed
+  `bench/results/cluster-check.json` with this run's results (different leaders), and
+  `resultsTables -Pwrite` then changed the README. Now `clusterCheck`, `bench` and `failover`
+  write to the git-ignored `run/` folder unless `-Pout` is given; `scripts/run-benchmarks.sh`
+  already names every `bench/results/` file explicitly, so the committed results still come
+  from the script.
+- README wording fixed on the way: `caffeinate` is macOS only; the benchmark duration was
+  removed because no results file records it (acceptance check 3); memory pressure added to
+  the limitations.
+
+Second pass, fresh clone at commit 6b62766 (after the fixes):
+- `./gradlew build`: BUILD SUCCESSFUL. `./gradlew simulate -Pseeds=1000`: BUILD SUCCESSFUL.
+- `./gradlew clusterCheck`: CLUSTER CHECK PASSED, every step: leader node 0; both followers
+  killed in turn with 100 writes each; leader killed, node 2 took over, 1,200 keys read back;
+  a second node killed and one write got no acknowledgement within 3 s, as expected; both
+  restarted, all nodes applied 3,600 (snapshot 3,501); all three killed at once, 1,700 keys
+  checked, all applied 5,300. The report went to `run/cluster-check.json`.
+- The replay with `forget-vote` printed `FAIL (INVARIANT): Election Safety violated: servers 2
+  and 0 were both leader in term 1 (t=1375)` and BUILD FAILED, as the README now says; the
+  same seed without the mutation printed `PASS`.
+- `./gradlew demoTraces` and `./gradlew resultsTables -Pwrite`: ran; `git status` was empty
+  afterwards (no committed file changed).
+- `python3 -m http.server 8000 --directory visualizer`: the page, `app.js`, `index.json` and
+  the traces were all served (HTTP 200).
+- Docker (`docker compose up --build`, run detached): node 1 led term 1 and the client wrote
+  and read back a counter; after `docker compose kill node1` the client went on through node 0
+  (its retry count went from 1 to 3); `docker compose start node1` brought it back, and
+  `status` showed all three nodes in term 2 at index 52 with node 0 leading. `run --rm
+  --no-deps client put greeting hello` printed `OK` and `get greeting` printed `hello`.
+  `docker compose down -v` removed everything.
+
+**How it was verified**
+- `./gradlew build`: BUILD SUCCESSFUL, 122 tests, 0 failures (121 before, plus
+  `DemoTracesTest`).
+- `DemoTracesTest` passes; `./gradlew demoTraces` run twice gave byte-identical files (same
+  `shasum` for all four). Sizes: `election.jsonl` 110,396 bytes (1,303 events),
+  `partition-5-nodes.jsonl` 639,267 bytes (5,979 events), `mutation-forget-vote.jsonl` 49,161
+  bytes (993 events).
+- Browser check (local `python3 -m http.server`, the in-app browser): all three traces load
+  from the list with no console errors. Election: server 2 leader of term 1 at t=248 ms; at
+  1,500 ms every log holds 12 committed entries. Partition (acceptance check 1): at 2,600 ms
+  the minority side (servers 1 and 2) shows server 1 still leader of term 1 with commit 24,
+  while server 0 leads term 3 with commit 35 on the majority side, and the cut links are drawn
+  dashed; at 4,200 ms after the heal all five servers are in term 3 with logs at index 67.
+  Mutation: at t=230 ms server 2 is leader of term 1; at t=1,375 ms server 0 is also leader of
+  term 1, and the verdict line shows the Election Safety failure. Play, pause, the slider and
+  the file picker (a local copy of `election.jsonl`) work.
+- Acceptance check 3: every number in the README outside the generated tables is a setting,
+  a command argument or a paper reference; the measured ones are all in the generated block,
+  rebuilt from `bench/results/` (re-running `resultsTables -Pwrite` changed nothing). The
+  replay example's seed 282 is in `bench/results/mutation-forget-vote.json` (`first_failures`).
+- CI on phase-9: run 49342288322 (commit e636128) passed; the branch's last push is checked
+  again before the merge.
+
+**Settings the owner must switch on (not done by this session)**
+1. Make the repository public: Settings, General, Danger Zone, Change visibility.
+2. Settings, Pages, Build and deployment, Source: **GitHub Actions**.
+3. Then run the `pages` workflow once (Actions, pages, Run workflow), or push any change to
+   `visualizer/`. The demo is then at https://aniruddha-shukla.github.io/raft-kv/.
+
+**Open issues**
+- The live demo link in the README does not work until the two settings above are on.
+- The visualizer replays from the start of the trace (with a saved state every 2,000 events);
+  traces much larger than the demo ones (largest 639,267 bytes, 5,979 events) were not tried.
+- Everything in the Phase 8 open issues still stands (no Pre-Vote or section 6 rule, no
+  parallel leader write, fixed membership, no TLS, one-laptop benchmarks).
+
+**Interview questions (the five most likely about the whole project)**
+1. *How do you know your Raft is correct?* Four layers: unit tests per rule; Raft's five
+   safety properties checked after every simulated step; every client history checked for
+   linearizability; and 10,000 swarm chaos seeds (each draws its own cluster size, faults
+   and workload) with 0 failures. Mutation tests show the checks have teeth: all five
+   deliberate bugs are caught. It is evidence, not proof: the chaos runs only produce the
+   faults the simulator models (crashes, partitions, message delay, loss, duplication and
+   reordering).
+2. *Why a deterministic simulator, and how is the code kept deterministic?* So a failure can
+   be replayed exactly. `RaftNode` is a pure object (input: a message or a tick; output:
+   messages to send); time, randomness and the network belong to the simulator and come from
+   one seed. ArchUnit forbids threads, the system clock, unseeded `Random` and hash-ordered
+   collections in the deterministic packages, and a test compares SHA-256 hashes of traces.
+3. *Explain Figure 8. Why can't a leader commit an old-term entry by counting replicas?* An
+   entry from an earlier term can be on a majority and still be overwritten, because a server
+   that never had it can win an election with a log from a later term. A leader only counts
+   replicas for entries of its own term; earlier entries commit indirectly. The
+   `commit-old-terms` mutation breaks this and is caught (2 of 1,000 seeds, first at 417).
+4. *Your cluster does 481 operations per second. Why so few?* Every operation, reads
+   included, goes through the log, and each node flushes to disk before replying; one flush
+   took a median of 3.85-3.88 ms on this laptop. Group commit makes one flush cover a batch:
+   without it the same setup does 94 operations per second. ReadIndex or leases, and the
+   leader's parallel disk write, are the next steps.
+5. *What happens when the leader dies, and how long does it take?* Followers stop getting
+   heartbeats; after a random 150-300 ms timeout one campaigns and wins. Measured over 25
+   SIGKILLs: median stall 224.9 ms, p95 300.7 ms, every failover in one term. Before a fix,
+   followers kept dead TCP connections to restarted peers and lost the first vote request;
+   16 of 25 failovers then took two or more terms and the median was 420 ms.
