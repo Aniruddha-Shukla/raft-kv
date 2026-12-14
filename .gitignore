@@ -1,0 +1,18 @@
+# Gradle and IDE output
+.gradle/
+build/
+out/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Secrets never belong in the repo
+.env
+*.pem
+
+# Scratch output from simulations and benchmarks (small, curated files are added explicitly)
+traces/
+bench/scratch/
+data/
+*.log
